@@ -22,6 +22,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
+import com.example.data.DataStoreInvestmentStore
 import com.example.data.DataStoreSearchHistoryStore
 import com.example.data.remote.FirestoreKingGoldRepository
 import com.example.data.remote.FirestoreMarketplaceRepository
@@ -33,6 +34,7 @@ import com.example.ui.auth.authStateFlow
 import com.example.ui.navigation.KingGoldNavHost
 import com.example.ui.navigation.Routes
 import com.example.ui.state.AdminApprovalViewModel
+import com.example.ui.state.InvestmentViewModel
 import com.example.ui.state.KingGoldViewModel
 import com.example.ui.state.MerchantRegistrationViewModel
 import com.example.ui.theme.KingGoldTheme
@@ -95,6 +97,7 @@ private data class UserSessionViewModels(
     val kingGoldViewModel: KingGoldViewModel,
     val merchantRegistrationViewModel: MerchantRegistrationViewModel,
     val adminApprovalViewModel: AdminApprovalViewModel,
+    val investmentViewModel: InvestmentViewModel,
 )
 
 @Composable
@@ -119,6 +122,7 @@ private fun AppContent(
         viewModel = sessionViewModels?.kingGoldViewModel,
         merchantRegistrationViewModel = sessionViewModels?.merchantRegistrationViewModel,
         adminApprovalViewModel = sessionViewModels?.adminApprovalViewModel,
+        investmentViewModel = sessionViewModels?.investmentViewModel,
         navController = navController,
         startDestination = Routes.SPLASH,
         isAuthenticated = currentUser != null,
@@ -206,10 +210,26 @@ private fun rememberUserSessionViewModels(
                 }
             },
         )
+        val investmentViewModel: InvestmentViewModel = viewModel(
+            key = "invest_${user.uid}",
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY]) {
+                        "APPLICATION_KEY missing from CreationExtras"
+                    }
+                    InvestmentViewModel(
+                        userId = user.uid,
+                        store = DataStoreInvestmentStore(app),
+                        enableMarketTicker = true,
+                    )
+                }
+            },
+        )
         UserSessionViewModels(
             kingGoldViewModel = kingGoldViewModel,
             merchantRegistrationViewModel = merchantRegistrationViewModel,
             adminApprovalViewModel = adminApprovalViewModel,
+            investmentViewModel = investmentViewModel,
         )
     }
 }

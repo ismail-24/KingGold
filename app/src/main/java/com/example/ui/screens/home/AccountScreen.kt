@@ -77,6 +77,7 @@ fun AccountScreen(
     onOpenSupport: () -> Unit = {},
     onOpenKyc: () -> Unit,
     onOpenPriceAlerts: () -> Unit,
+    onOpenInvestmentHub: () -> Unit = {},
     onSelectPaymentMethod: (String) -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -166,6 +167,16 @@ fun AccountScreen(
                     subtitle = "${MoneyUtils.mgToGramsString(uiState.wallet.goldConfirmedMg)} جم ذهب · ${MoneyUtils.piastersToEgpString(uiState.wallet.cashAvailablePiasters)} ج.م متاح",
                     onClick = onOpenVault,
                     modifier = Modifier.testTag("account_vault_tile"),
+                )
+            }
+
+            item {
+                AccountMenuTile(
+                    icon = Icons.Outlined.Sell,
+                    title = "منصة الاستثمار والتداول (Paper Trading)",
+                    subtitle = "الأسهم، الذهب، الصناديق، ETFs، الدخل الثابت، والمساعد الذكي",
+                    onClick = onOpenInvestmentHub,
+                    modifier = Modifier.testTag("account_investment_hub_tile"),
                 )
             }
 

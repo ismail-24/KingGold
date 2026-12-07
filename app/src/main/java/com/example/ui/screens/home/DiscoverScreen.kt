@@ -148,6 +148,7 @@ fun DiscoverScreen(
     onOpenNearbyMap: () -> Unit = {},
     onOpenGoldCalculator: () -> Unit = {},
     onOpenMarketNews: () -> Unit = {},
+    onOpenInvestmentHub: () -> Unit = {},
     onSelectMarketNewsTopic: (MarketNewsTopic) -> Unit = {},
     onRefreshMarketNews: () -> Unit = {},
     onOpenMerchantPortal: () -> Unit = {},
@@ -547,6 +548,56 @@ fun DiscoverScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    onClick = onOpenInvestmentHub,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("discover_open_investment_hub_card"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, AppColors.Brass.copy(alpha = 0.55f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(AppColors.Trust),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ShowChart,
+                                contentDescription = "منصة الاستثمار والتداول",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "مركز الاستثمار والتداول (الأسهم والذهب والصناديق)",
+                                style = AppText.display.copy(fontSize = 14.5.sp),
+                            )
+                            Text(
+                                text = "تداول تجريبي للأسهم المصرية، الذهب، صناديق المؤشرات، والدخل الثابت مع مساعد ذكي",
+                                style = AppText.body.copy(color = AppColors.Muted, fontSize = 11.5.sp),
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = null,
+                            tint = AppColors.Brass,
+                        )
                     }
                 }
             }

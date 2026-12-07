@@ -40,6 +40,7 @@ import com.example.ui.screens.home.OrdersScreen
 import com.example.ui.screens.sell.SellGoldScreen
 import com.example.ui.screens.vault.VaultWalletScreen
 import com.example.ui.state.AdminApprovalViewModel
+import com.example.ui.state.InvestmentViewModel
 import com.example.ui.state.KingGoldViewModel
 import com.example.ui.state.MerchantRegistrationViewModel
 import com.example.ui.theme.AppColors
@@ -52,6 +53,7 @@ fun KingGoldNavHost(
     onSignOut: () -> Unit,
     merchantRegistrationViewModel: MerchantRegistrationViewModel? = null,
     adminApprovalViewModel: AdminApprovalViewModel? = null,
+    investmentViewModel: InvestmentViewModel? = null,
     navController: NavHostController = rememberNavController(),
     startDestination: String = Routes.HOME,
     isAuthenticated: Boolean = viewModel != null,
@@ -165,6 +167,21 @@ fun KingGoldNavHost(
         LaunchedEffect(viewModel) {
             com.example.notifications.KingGoldMessagingService.incomingEvents.collect { event ->
                 viewModel.applyIncomingFcmEvent(event)
+            }
+        }
+
+        if (investmentViewModel != null) {
+            val syncedPrices by remember(viewModel) {
+                viewModel.uiState.map { state ->
+                    state.gramPrice(24) to state.gramPrice(21)
+                }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = 0.0 to 0.0)
+
+            LaunchedEffect(syncedPrices) {
+                val (p24, p21) = syncedPrices
+                if (p24 > 0.0 && p21 > 0.0) {
+                    investmentViewModel.syncGoldSpotPrices(p24, p21)
+                }
             }
         }
     }
@@ -294,6 +311,7 @@ fun KingGoldNavHost(
                         },
                         onOpenGoldCalculator = { navController.navigateSingleTop(Routes.GOLD_CALCULATOR, isAuthorized) },
                         onOpenMarketNews = { navController.navigateSingleTop(Routes.MARKET_NEWS, isAuthorized) },
+                        onOpenInvestmentHub = { navController.navigateSingleTop(Routes.investHub(), isAuthorized) },
                         onSelectMarketNewsTopic = vm::selectMarketNewsTopic,
                         onRefreshMarketNews = { vm.refreshMarketNews() },
                         onOpenMerchantPortal = { navController.navigateSingleTop(Routes.MERCHANT_PORTAL, isAuthorized) },
@@ -460,6 +478,7 @@ fun KingGoldNavHost(
                         onOpenSupport = { navController.navigateSingleTop(Routes.SUPPORT, isAuthorized) },
                         onOpenKyc = { navController.navigateSingleTop(Routes.KYC, isAuthorized) },
                         onOpenPriceAlerts = { navController.navigateSingleTop(Routes.PRICE_INSIGHT, isAuthorized) },
+                        onOpenInvestmentHub = { navController.navigateSingleTop(Routes.investHub(), isAuthorized) },
                         onSelectPaymentMethod = vm::selectPaymentMethod,
                         onLogout = onSignOut,
                     )
@@ -472,6 +491,7 @@ fun KingGoldNavHost(
                 viewModelProvider = { viewModel },
                 merchantRegistrationViewModel = merchantRegistrationViewModel,
                 adminApprovalViewModel = adminApprovalViewModel,
+                investmentViewModel = investmentViewModel,
                 onSignOut = onSignOut,
             )
         }

@@ -25,6 +25,7 @@ object Routes {
     const val MARKET_NEWS = "market_news"
     const val GOLD_CALCULATOR = "gold_calculator"
     const val AI_ADVISOR = "ai_advisor?prompt={prompt}"
+    const val INVEST_HUB = "invest_hub?tab={tab}"
     const val CART = "cart"
     const val CHECKOUT = "checkout"
     const val SHOP_DETAIL = "shop_detail/{shopId}"
@@ -44,6 +45,9 @@ object Routes {
 
     fun aiAdvisor(prompt: String? = null): String =
         if (prompt.isNullOrBlank()) "ai_advisor" else "ai_advisor?prompt=${Uri.encode(prompt)}"
+
+    fun investHub(tab: String? = null): String =
+        if (tab.isNullOrBlank()) "invest_hub" else "invest_hub?tab=${Uri.encode(tab)}"
 
     fun shopDetail(shopId: String) = "shop_detail/$shopId"
     fun productList(shopId: String, category: String? = null): String {
@@ -78,6 +82,7 @@ object Routes {
         CHECKOUT,
         SAVED_SHOPS,
         "ai_advisor",
+        "invest_hub",
     )
 
     fun isPublicRoute(route: String?): Boolean = route != null && route in publicRoutes
@@ -87,6 +92,7 @@ object Routes {
     fun isSupportedInternalRoute(route: String): Boolean {
         if (route in staticInternalRoutes) return true
         return route.startsWith("ai_advisor?prompt=") ||
+            route.startsWith("invest_hub") ||
             route.startsWith("shop_detail/") ||
             route.startsWith("product_list/") ||
             route.startsWith("product_detail/") ||

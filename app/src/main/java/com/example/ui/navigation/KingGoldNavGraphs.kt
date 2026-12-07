@@ -51,7 +51,10 @@ import com.example.ui.screens.shop.ProductDetailScreen
 import com.example.ui.screens.shop.ProductListScreen
 import com.example.ui.screens.shop.SavedShopsScreen
 import com.example.ui.screens.shop.ShopDetailScreen
+import com.example.model.InvestmentHubTab
+import com.example.ui.screens.invest.InvestmentHubShell
 import com.example.ui.state.AdminApprovalViewModel
+import com.example.ui.state.InvestmentViewModel
 import com.example.ui.state.KingGoldViewModel
 import com.example.ui.state.MerchantRegistrationViewModel
 import com.example.ui.theme.AppColors
@@ -63,6 +66,7 @@ internal fun NavGraphBuilder.registerSecondaryDestinations(
     viewModelProvider: () -> KingGoldViewModel?,
     merchantRegistrationViewModel: MerchantRegistrationViewModel?,
     adminApprovalViewModel: AdminApprovalViewModel?,
+    investmentViewModel: InvestmentViewModel? = null,
     onSignOut: () -> Unit,
 ) {
     composable(Routes.SUPPORT) {
@@ -336,6 +340,37 @@ internal fun NavGraphBuilder.registerSecondaryDestinations(
                 onOpenPriceInsight = { navController.navigateSingleTop(Routes.PRICE_INSIGHT, isAuthorized) },
                 onRefreshPrices = vm::refreshGlobalGoldPrices,
                 onOpenAiAdvisor = { prompt -> navController.navigateSingleTop(Routes.aiAdvisor(prompt), isAuthorized) },
+            )
+        }
+    }
+
+    composable(
+        route = Routes.INVEST_HUB,
+        arguments = listOf(
+            navArgument("tab") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            },
+        ),
+    ) { backStackEntry ->
+        val isAuthorized = isAuthenticatedProvider()
+        AuthenticatedRoute(
+            isAuthenticated = isAuthorized,
+            viewModel = viewModelProvider(),
+            onUnauthorized = { navController.redirectToLogin() },
+        ) {
+            val tabArg = backStackEntry.arguments?.getString("tab")
+            val initialTab = InvestmentHubTab.entries.firstOrNull {
+                it.routeSegment.equals(tabArg, ignoreCase = true)
+            } ?: InvestmentHubTab.OVERVIEW
+            val investVm = investmentViewModel ?: viewModel {
+                InvestmentViewModel(enableMarketTicker = false)
+            }
+            InvestmentHubShell(
+                investmentViewModel = investVm,
+                initialTab = initialTab,
+                onExitToKingGold = { navController.popBackSafely() },
             )
         }
     }
