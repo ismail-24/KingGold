@@ -209,6 +209,9 @@ fun InvestmentHubShell(
                                     onOpenCategoryDetail = { cat -> subRoute = InvestSubRoute.CategoryDetail(cat) },
                                     onOpenAsset = { asset -> subRoute = InvestSubRoute.AssetDetail(asset.id) },
                                     onToggleWatchlist = investmentViewModel::toggleWatchlist,
+                                    onEnsureNewsLoaded = investmentViewModel::ensureMarketNewsLoaded,
+                                    onSelectNewsTopic = investmentViewModel::selectNewsTopic,
+                                    onRefreshNews = { investmentViewModel.refreshMarketNews() },
                                 )
                                 InvestmentHubTab.PORTFOLIO -> InvestmentPortfolioScreen(
                                     uiState = uiState,

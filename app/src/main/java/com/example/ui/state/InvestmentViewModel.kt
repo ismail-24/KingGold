@@ -2,12 +2,16 @@ package com.example.ui.state
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.FinancialMarketNewsGateway
+import com.example.data.FirebaseFinancialMarketNewsGateway
 import com.example.data.InMemoryInvestmentStore
 import com.example.data.InvestmentAccountingEngine
 import com.example.data.InvestmentStore
 import com.example.data.MarketDataProvider
 import com.example.data.OrderValidationResult
 import com.example.data.SimulatedMarketDataProvider
+import com.example.model.FinancialNewsTopic
+import com.example.model.FinancialNewsUiState
 import com.example.model.GrowthSimulationInput
 import com.example.model.GrowthSimulationResult
 import com.example.model.InvestmentAccountData
@@ -27,6 +31,8 @@ import com.example.model.OrderSide
 import com.example.model.PortfolioPerformancePoint
 import com.example.model.PortfolioSummary
 import com.example.model.TimeframeRange
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,6 +59,9 @@ data class InvestmentUiState(
     val lastExecutedOrder: InvestmentOrder? = null,
     val bannerMessage: String? = null,
     val errorMessage: String? = null,
+    val newsTopic: FinancialNewsTopic = FinancialNewsTopic.ALL,
+    val newsState: FinancialNewsUiState = FinancialNewsUiState.Idle,
+    val autoFetchNews: Boolean = true,
 ) {
     val isArabic: Boolean
         get() = accountData.settings.language == InvestmentLanguage.AR
@@ -101,9 +110,12 @@ class InvestmentViewModel(
     private val store: InvestmentStore = InMemoryInvestmentStore(),
     private val marketProvider: MarketDataProvider = SimulatedMarketDataProvider,
     private val enableMarketTicker: Boolean = true,
+    private val newsGateway: FinancialMarketNewsGateway = FirebaseFinancialMarketNewsGateway(),
+    private val autoFetchNews: Boolean = true,
 ) : ViewModel() {
 
     private var tickCounter = 0
+    private var newsFetchJob: Job? = null
 
     private val initialAssets = marketProvider.initialAssets()
     private val _uiState = MutableStateFlow(
@@ -193,6 +205,59 @@ class InvestmentViewModel(
 
     fun updateMarketSearch(query: String) {
         _uiState.update { it.copy(marketSearchQuery = query) }
+    }
+
+    fun ensureMarketNewsLoaded() {
+        val current = _uiState.value
+        if (current.autoFetchNews && current.newsState is FinancialNewsUiState.Idle) {
+            refreshMarketNews(current.newsTopic)
+        }
+    }
+
+    fun selectNewsTopic(topic: FinancialNewsTopic) {
+        val current = _uiState.value
+        if (current.newsTopic == topic && current.newsState is FinancialNewsUiState.Success) {
+            val existing = (current.newsState as FinancialNewsUiState.Success).feed
+            if (existing.isArabic == current.isArabic) return
+        }
+        refreshMarketNews(topic)
+    }
+
+    fun refreshMarketNews(topic: FinancialNewsTopic = _uiState.value.newsTopic) {
+        val isArabic = _uiState.value.isArabic
+        newsFetchJob?.cancel()
+        _uiState.update { it.copy(newsTopic = topic, newsState = FinancialNewsUiState.Loading) }
+        newsFetchJob = viewModelScope.launch {
+            try {
+                val feed = newsGateway.fetchMarketNews(topic = topic, isArabic = isArabic)
+                _uiState.update { s ->
+                    if (s.newsTopic == topic) {
+                        s.copy(newsState = FinancialNewsUiState.Success(feed))
+                    } else {
+                        s
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fallbackMsg = if (isArabic) {
+                    "تعذر جلب أخبار السوق والذهب حالياً. تحقق من الاتصال وأعد المحاولة."
+                } else {
+                    "Unable to fetch financial & gold news right now. Check connection and retry."
+                }
+                _uiState.update { s ->
+                    if (s.newsTopic == topic) {
+                        s.copy(
+                            newsState = FinancialNewsUiState.Error(
+                                e.localizedMessage?.takeIf { it.isNotBlank() } ?: fallbackMsg,
+                            ),
+                        )
+                    } else {
+                        s
+                    }
+                }
+            }
+        }
     }
 
     fun toggleWatchlist(assetId: String) {
@@ -329,6 +394,10 @@ class InvestmentViewModel(
 
     fun setLanguage(language: InvestmentLanguage) {
         val current = _uiState.value.accountData
+        if (current.settings.language != language) {
+            newsFetchJob?.cancel()
+            _uiState.update { it.copy(newsState = FinancialNewsUiState.Idle) }
+        }
         persistAccount(
             updated = current.copy(settings = current.settings.copy(language = language)),
         )
@@ -403,6 +472,9 @@ class InvestmentViewModel(
             lastExecutedOrder = lastExecutedOrder,
             bannerMessage = bannerMessage,
             errorMessage = current?.errorMessage,
+            newsTopic = current?.newsTopic ?: FinancialNewsTopic.ALL,
+            newsState = current?.newsState ?: FinancialNewsUiState.Idle,
+            autoFetchNews = autoFetchNews,
         )
     }
 }

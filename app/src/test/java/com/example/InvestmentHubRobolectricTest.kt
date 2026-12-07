@@ -18,10 +18,15 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
+import com.example.data.FinancialMarketNewsGateway
+import com.example.data.FinancialMarketNewsParser
 import com.example.data.InMemoryInvestmentStore
 import com.example.data.InvestmentAccountCodec
 import com.example.data.SimulatedMarketDataProvider
+import com.example.model.FinancialNewsFeed
+import com.example.model.FinancialNewsTopic
 import com.example.model.InvestmentOrderStatus
+import com.example.model.MarketNewsSource
 import com.example.ui.navigation.KingGoldNavHost
 import com.example.ui.navigation.Routes
 import com.example.ui.screens.invest.InvestmentHubShell
@@ -307,5 +312,181 @@ class InvestmentHubRobolectricTest {
         composeRule.onNodeWithTag("invest_tab_portfolio").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("portfolio_allocation_chart_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun financialNewsParser_parsesJsonPayloadAndFiltersUnsafeUrls() {
+        val rawJson = """
+            Here is today's summary:
+            {
+              "macroSummary": "Gold and EGX equities edged higher ahead of rate decisions.",
+              "articles": [
+                {
+                  "headline": "Gold rallies on weaker dollar",
+                  "snippet": "Spot gold rose 1.2% today as safe-haven flows accelerated.",
+                  "impact": "BULLISH",
+                  "categoryTag": "Gold",
+                  "publishedHint": "Today",
+                  "sourceTitle": "Reuters",
+                  "sourceUrl": "https://www.reuters.com/markets/commodities/gold-up"
+                },
+                {
+                  "headline": "EGX banks lead blue-chip gains",
+                  "snippet": "Commercial banks boosted the benchmark index on strong volume.",
+                  "impact": "BULLISH",
+                  "categoryTag": "Stocks",
+                  "publishedHint": "Today",
+                  "sourceTitle": "Enterprise",
+                  "sourceUrl": "file:///etc/passwd"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val feed = FinancialMarketNewsParser.parseRawText(
+            topic = FinancialNewsTopic.ALL,
+            isArabic = false,
+            rawText = rawJson,
+            groundingSources = listOf(
+                MarketNewsSource("Reuters", "https://www.reuters.com/markets/commodities/gold-up", "reuters.com"),
+                MarketNewsSource("Enterprise", "https://enterprise.press/stories/egx-banks", "enterprise.press"),
+            ),
+            fetchedAtLabel = "10:30 AM",
+        )
+
+        assertEquals(2, feed.articles.size)
+        assertEquals("Gold rallies on weaker dollar", feed.articles[0].headline)
+        assertEquals("Spot gold rose 1.2% today as safe-haven flows accelerated.", feed.articles[0].snippet)
+        assertEquals("https://www.reuters.com/markets/commodities/gold-up", feed.articles[0].sourceUrl)
+        // Unsafe file:// URL falls back to verified grounding source URL
+        assertEquals("https://enterprise.press/stories/egx-banks", feed.articles[1].sourceUrl)
+    }
+
+    @Test
+    fun marketsTab_fetchesParsesAndDisplaysFinancialAndGoldNews_withTopicFilterAndRetry() {
+        var attempts = 0
+        val gateway = FinancialMarketNewsGateway { topic, isArabic ->
+            attempts += 1
+            if (attempts == 1) {
+                throw IllegalStateException("Temporary network glitch")
+            }
+            val json = if (topic == FinancialNewsTopic.GOLD) {
+                """
+                {
+                  "macroSummary": "الذهب يتماسك قرب القمم العالمية بدعم من مشتريات البنوك المركزية.",
+                  "articles": [
+                    {
+                      "headline": "الذهب عيار 21 يستقر محلياً بالتزامن مع هدوء الأوقية",
+                      "snippet": "سجلت أسعار الذهب تداولات متوازنة اليوم مع ترقب بيانات التضخم.",
+                      "impact": "BULLISH",
+                      "categoryTag": "الذهب",
+                      "publishedHint": "اليوم",
+                      "sourceTitle": "Kitco",
+                      "sourceUrl": "https://www.kitco.com/news/gold-21k"
+                    }
+                  ]
+                }
+                """.trimIndent()
+            } else {
+                """
+                {
+                  "macroSummary": "${if (isArabic) "صعود جماعي لمؤشرات البورصة والذهب اليوم." else "Equities and gold advance in today's session."}",
+                  "articles": [
+                    {
+                      "headline": "مؤشر البورصة المصرية يرتفع بقيادة أسهم البنوك",
+                      "snippet": "أغلق المؤشر الرئيسي على مكاسب ملحوظة بدعم من مشتريات المؤسسات المحلية.",
+                      "impact": "BULLISH",
+                      "categoryTag": "الأسهم",
+                      "publishedHint": "اليوم",
+                      "sourceTitle": "Mubasher",
+                      "sourceUrl": "https://www.mubasher.info/egx-news"
+                    },
+                    {
+                      "headline": "الأوقية العالمية تحافظ على مكاسبها الأسبوعية",
+                      "snippet": "استقر الذهب الفوري مدعوماً بتوقعات خفض الفائدة وضعف الدولار.",
+                      "impact": "NEUTRAL",
+                      "categoryTag": "الذهب",
+                      "publishedHint": "اليوم",
+                      "sourceTitle": "Reuters",
+                      "sourceUrl": "https://www.reuters.com/gold"
+                    },
+                    {
+                      "headline": "ارتفاع طلب المستثمرين على أذون الخزانة وصناديق السيولة",
+                      "snippet": "شهدت صناديق الدخل الثابت تدفقات إيجابية مع بحث الأفراد عن عائد منتظم.",
+                      "impact": "BULLISH",
+                      "categoryTag": "صناديق",
+                      "publishedHint": "اليوم",
+                      "sourceTitle": "AlBorsa",
+                      "sourceUrl": "https://www.alborsaanews.com/tbills"
+                    },
+                    {
+                      "headline": "مراجعة أوزان صناديق المؤشرات المتداولة بنهاية الربع",
+                      "snippet": "استحوذت قطاعات الاتصالات والطاقة على النسبة الأكبر من إعادة التوازن.",
+                      "impact": "NEUTRAL",
+                      "categoryTag": "صناديق",
+                      "publishedHint": "اليوم",
+                      "sourceTitle": "EconomyPlus",
+                      "sourceUrl": "https://economyplusme.com/etf-rebalance"
+                    }
+                  ]
+                }
+                """.trimIndent()
+            }
+            FinancialMarketNewsParser.parseRawText(
+                topic = topic,
+                isArabic = isArabic,
+                rawText = json,
+                groundingSources = listOf(
+                    MarketNewsSource("Reuters", "https://www.reuters.com/gold", "reuters.com"),
+                ),
+                fetchedAtLabel = "11:00 AM",
+            )
+        }
+
+        val investVm = InvestmentViewModel(
+            userId = "test_user",
+            store = InMemoryInvestmentStore(),
+            enableMarketTicker = false,
+            newsGateway = gateway,
+            autoFetchNews = true,
+        )
+
+        composeRule.setContent {
+            InvestmentHubShell(
+                investmentViewModel = investVm,
+                onExitToKingGold = {},
+            )
+        }
+        composeRule.waitForIdle()
+
+        // Open Markets tab -> auto-fetch runs -> first call fails -> error card shown
+        composeRule.onNodeWithTag("invest_tab_markets").performClick()
+        composeRule.waitForIdle()
+
+        // Use quick-jump News chip in Markets filter bar
+        composeRule.onNodeWithTag("invest_markets_jump_news_chip").performClick()
+        composeRule.waitForIdle()
+
+        scrollLazyToTag("invest_markets_news_error")
+        composeRule.onNodeWithTag("invest_markets_news_error").assertIsDisplayed()
+
+        // Retry -> succeeds and renders parsed headlines, snippets, toggle-more button, and grounded source
+        scrollAndClick("invest_markets_news_retry_btn")
+        scrollLazyToTag("invest_markets_news_headline_0")
+        composeRule.onNodeWithTag("invest_markets_news_headline_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("invest_markets_news_snippet_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("invest_markets_news_link_0").assertIsDisplayed()
+        scrollLazyToTag("invest_markets_news_toggle_more_btn")
+        composeRule.onNodeWithTag("invest_markets_news_toggle_more_btn").performClick()
+        composeRule.waitForIdle()
+        scrollLazyToTag("invest_markets_news_headline_3")
+        composeRule.onNodeWithTag("invest_markets_news_headline_3").assertIsDisplayed()
+        scrollLazyToTag("invest_markets_news_source_0")
+        composeRule.onNodeWithTag("invest_markets_news_source_0").assertIsDisplayed()
+
+        // Switch topic to GOLD -> reloads Gold-focused headlines
+        scrollAndClick("invest_markets_news_topic_GOLD")
+        scrollLazyToTag("invest_markets_news_headline_0")
+        composeRule.onNodeWithText("الذهب عيار 21 يستقر محلياً بالتزامن مع هدوء الأوقية").assertIsDisplayed()
     }
 }

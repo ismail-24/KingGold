@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Newspaper
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.Button
@@ -41,8 +43,10 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +58,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.InvestmentAccountingEngine
+import com.example.model.FinancialNewsTopic
+import com.example.model.FinancialNewsUiState
 import com.example.model.HoldingSnapshot
 import com.example.model.InvestmentAsset
 import com.example.model.InvestmentCategory
@@ -63,6 +69,7 @@ import com.example.model.PortfolioPerformancePoint
 import com.example.model.TimeframeRange
 import com.example.ui.state.InvestmentUiState
 import com.example.ui.theme.AppText
+import kotlinx.coroutines.launch
 
 @Composable
 fun InvestmentMarketsScreen(
@@ -73,12 +80,29 @@ fun InvestmentMarketsScreen(
     onOpenCategoryDetail: (InvestmentCategory) -> Unit,
     onOpenAsset: (InvestmentAsset) -> Unit,
     onToggleWatchlist: (String) -> Unit,
+    onEnsureNewsLoaded: () -> Unit = {},
+    onSelectNewsTopic: (FinancialNewsTopic) -> Unit = {},
+    onRefreshNews: () -> Unit = {},
 ) {
     val p = LocalInvestPalette.current
     val isAr = LocalInvestArabic.current
     val assets = uiState.filteredMarketAssets
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    var showAllNewsArticles by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.autoFetchNews, uiState.newsState, uiState.isArabic) {
+        if (uiState.autoFetchNews && uiState.newsState is FinancialNewsUiState.Idle) {
+            onEnsureNewsLoaded()
+        }
+    }
+
+    val headerItemsCount = 3 + if (uiState.selectedCategory != null) 1 else 0
+    val assetItemsCount = if (assets.isEmpty()) 1 else assets.size
+    val newsItemIndex = headerItemsCount + assetItemsCount
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .testTag("invest_markets_list"),
@@ -149,6 +173,33 @@ fun InvestmentMarketsScreen(
                         ),
                     )
                 }
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        coroutineScope.launch {
+                            listState.animateScrollToItem(newsItemIndex)
+                        }
+                    },
+                    modifier = Modifier.testTag("invest_markets_jump_news_chip"),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Newspaper,
+                            contentDescription = null,
+                            tint = p.accentBrass,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = tr("أخبار السوق", "Market News"),
+                            style = AppText.body.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = p.surfaceElevated,
+                        labelColor = p.accentBrass,
+                    ),
+                )
             }
         }
 
@@ -284,6 +335,19 @@ fun InvestmentMarketsScreen(
                 )
             }
         }
+
+        // Financial & Gold Market News Section inside Markets Tab
+        marketsFinancialNewsItems(
+            newsState = uiState.newsState,
+            selectedTopic = uiState.newsTopic,
+            showAllArticles = showAllNewsArticles,
+            onToggleShowAll = { showAllNewsArticles = !showAllNewsArticles },
+            onSelectTopic = { topic ->
+                showAllNewsArticles = false
+                onSelectNewsTopic(topic)
+            },
+            onRefresh = onRefreshNews,
+        )
     }
 }
 

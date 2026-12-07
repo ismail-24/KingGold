@@ -356,3 +356,61 @@ data class GrowthSimulationResult(
     val estimatedGainEgp: Double,
     val yearlyPoints: List<PortfolioPerformancePoint>,
 )
+
+@Keep
+enum class FinancialNewsTopic(
+    val labelAr: String,
+    val labelEn: String,
+    val queryFocus: String,
+) {
+    ALL(
+        labelAr = "الكل",
+        labelEn = "All",
+        queryFocus = "global gold spot XAU/USD prices, Egypt gold 24K/21K market, EGX30 financial stocks, ETFs, and central bank interest rate news",
+    ),
+    GOLD(
+        labelAr = "الذهب والسلع",
+        labelEn = "Gold & Bullion",
+        queryFocus = "latest XAU/USD global spot gold price, bullion demand, and Egypt 24K/21K gold market movements today",
+    ),
+    EQUITIES_FUNDS(
+        labelAr = "الأسهم والصناديق",
+        labelEn = "Stocks & Funds",
+        queryFocus = "latest Egyptian Exchange EGX30 stocks, ETFs, mutual funds, and banking/energy equity headlines today",
+    ),
+    MACRO_RATES(
+        labelAr = "الفائدة والدخل الثابت",
+        labelEn = "Rates & Fixed Income",
+        queryFocus = "latest Federal Reserve and Central Bank of Egypt interest rate signals, inflation, treasury bills yields, and EGP/USD currency trends",
+    ),
+}
+
+@Keep
+data class FinancialNewsItem(
+    val id: String,
+    val headline: String,
+    val snippet: String,
+    val impact: NewsImpactDirection,
+    val categoryTag: String,
+    val publishedHint: String,
+    val sourceTitle: String,
+    val sourceUrl: String,
+)
+
+@Keep
+data class FinancialNewsFeed(
+    val topic: FinancialNewsTopic,
+    val isArabic: Boolean,
+    val macroSummary: String,
+    val articles: List<FinancialNewsItem>,
+    val groundingSources: List<MarketNewsSource>,
+    val fetchedAtLabel: String,
+)
+
+sealed interface FinancialNewsUiState {
+    data object Idle : FinancialNewsUiState
+    data object Loading : FinancialNewsUiState
+    data class Success(val feed: FinancialNewsFeed) : FinancialNewsUiState
+    data class Error(val message: String) : FinancialNewsUiState
+}
+

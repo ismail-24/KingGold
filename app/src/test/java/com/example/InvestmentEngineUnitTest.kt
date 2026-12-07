@@ -1,8 +1,10 @@
 package com.example
 
+import com.example.data.FinancialMarketNewsParser
 import com.example.data.InvestmentAccountingEngine
 import com.example.data.OrderValidationResult
 import com.example.data.SimulatedMarketDataProvider
+import com.example.model.FinancialNewsTopic
 import com.example.model.GrowthSimulationInput
 import com.example.model.Holding
 import com.example.model.InvestmentAccountData
@@ -226,5 +228,68 @@ class InvestmentEngineUnitTest {
         val unit21 = synced.first { it.id == "kgd_gold_21k" }
         assertEquals(1_600.0, unit24.currentPriceEgp, 0.01)
         assertEquals(1_400.0, unit21.currentPriceEgp, 0.01)
+    }
+
+    @Test
+    fun financialNewsParser_parsesRssAndAtomXmlWithSanitizationAndSafeUrls() {
+        val rssXml = """
+            <rss version="2.0">
+              <channel>
+                <item>
+                  <title><![CDATA[<b>Spot Gold</b> climbs on rate-cut bets &amp; central bank buying]]></title>
+                  <description><![CDATA[<p>Bullion rose 1.4% today as Treasury yields cooled &amp; demand stayed strong.</p>]]></description>
+                  <link>https://www.reuters.com/markets/gold-climbs-today</link>
+                  <pubDate>Mon, 07 Dec 2026 08:00:00 GMT</pubDate>
+                </item>
+                <entry>
+                  <title>EGX 30 edges higher led by banking shares</title>
+                  <summary>Financial stocks gained 0.9% amid upbeat earnings guidance.</summary>
+                  <link href="javascript:alert('xss')" />
+                  <updated>2026-12-07T09:15:00Z</updated>
+                </entry>
+              </channel>
+            </rss>
+        """.trimIndent()
+
+        val items = FinancialMarketNewsParser.parseRssXml(
+            xml = rssXml,
+            topic = FinancialNewsTopic.GOLD,
+            isArabic = false,
+        )
+        assertEquals(2, items.size)
+        assertEquals("Spot Gold climbs on rate-cut bets & central bank buying", items[0].headline)
+        assertEquals(
+            "Bullion rose 1.4% today as Treasury yields cooled & demand stayed strong.",
+            items[0].snippet,
+        )
+        assertEquals("https://www.reuters.com/markets/gold-climbs-today", items[0].sourceUrl)
+        assertEquals("reuters.com", items[0].sourceTitle)
+
+        // Unsafe javascript: URL must be rejected
+        assertEquals("", items[1].sourceUrl)
+        assertEquals("EGX 30 edges higher led by banking shares", items[1].headline)
+    }
+
+    @Test
+    fun financialNewsParser_parsesTextBulletsAndTruncatesLongSnippetsCleanly() {
+        val rawText = """
+            1. **Gold holds near record peak** — Spot bullion steadied near $2,740 per ounce as investors digested global inflation reports, central bank reserve allocations, and shifting Treasury yield expectations across major markets today.
+            - **Egyptian T-bills yield steady**: Local treasury auctions drew strong bank appetite with yields stabilizing around recent levels.
+        """.trimIndent()
+
+        val items = FinancialMarketNewsParser.parseTextLines(
+            topic = FinancialNewsTopic.ALL,
+            isArabic = false,
+            rawText = rawText,
+        )
+        assertEquals(2, items.size)
+        assertEquals("Gold holds near record peak", items[0].headline)
+        assertTrue(items[0].snippet.endsWith("…"))
+        assertTrue(items[0].snippet.length <= 182)
+        assertEquals("Egyptian T-bills yield steady", items[1].headline)
+        assertEquals(
+            "Local treasury auctions drew strong bank appetite with yields stabilizing around recent levels.",
+            items[1].snippet,
+        )
     }
 }
