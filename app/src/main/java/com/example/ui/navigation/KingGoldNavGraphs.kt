@@ -54,6 +54,7 @@ import com.example.ui.screens.shop.ShopDetailScreen
 import com.example.model.InvestmentHubTab
 import com.example.ui.screens.invest.InvestmentHubShell
 import com.example.ui.state.AdminApprovalViewModel
+import com.example.ui.state.BiometricSecurityViewModel
 import com.example.ui.state.InvestmentViewModel
 import com.example.ui.state.KingGoldViewModel
 import com.example.ui.state.MerchantRegistrationViewModel
@@ -67,6 +68,7 @@ internal fun NavGraphBuilder.registerSecondaryDestinations(
     merchantRegistrationViewModel: MerchantRegistrationViewModel?,
     adminApprovalViewModel: AdminApprovalViewModel?,
     investmentViewModel: InvestmentViewModel? = null,
+    biometricSecurityViewModel: BiometricSecurityViewModel? = null,
     onSignOut: () -> Unit,
 ) {
     composable(Routes.SUPPORT) {
@@ -369,6 +371,7 @@ internal fun NavGraphBuilder.registerSecondaryDestinations(
             }
             InvestmentHubShell(
                 investmentViewModel = investVm,
+                biometricSecurityViewModel = biometricSecurityViewModel,
                 initialTab = initialTab,
                 onExitToKingGold = { navController.popBackSafely() },
             )

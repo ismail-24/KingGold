@@ -23,7 +23,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.rememberCoroutineScope
 import com.example.data.InvestmentAccountingEngine
 import com.example.data.OrderValidationResult
 import com.example.model.HoldingSnapshot
@@ -64,7 +69,10 @@ import com.example.model.InvestmentOrderStatus
 import com.example.model.OrderExecutionMode
 import com.example.model.OrderInputMode
 import com.example.model.OrderSide
+import com.example.security.BiometricSecuritySettings
+import com.example.security.BiometricVerificationResult
 import com.example.ui.theme.AppText
+import kotlinx.coroutines.launch
 
 @Composable
 fun TradeTicketScreen(
@@ -72,18 +80,23 @@ fun TradeTicketScreen(
     initialSide: OrderSide,
     availableCashEgp: Double,
     holdingSnapshot: HoldingSnapshot?,
+    biometricSettings: BiometricSecuritySettings? = null,
+    onVerifyHighValueTrade: (suspend (OrderSide, Double, Boolean) -> BiometricVerificationResult)? = null,
     onBack: () -> Unit,
     onSubmitOrder: (OrderSide, OrderInputMode, OrderExecutionMode, Double) -> InvestmentOrder,
     onOpenOrderHistory: () -> Unit,
 ) {
     val p = LocalInvestPalette.current
     val isAr = LocalInvestArabic.current
+    val coroutineScope = rememberCoroutineScope()
 
     var side by rememberSaveable { mutableStateOf(initialSide) }
     var inputMode by rememberSaveable { mutableStateOf(OrderInputMode.QUANTITY) }
     var executionMode by rememberSaveable { mutableStateOf(OrderExecutionMode.INSTANT_MARKET) }
     var rawInput by rememberSaveable { mutableStateOf("5") }
     var showReviewDialog by remember { mutableStateOf(false) }
+    var isVerifyingTrade by remember { mutableStateOf(false) }
+    var tradeBiometricError by remember { mutableStateOf<String?>(null) }
     var executedReceipt by remember { mutableStateOf<InvestmentOrder?>(null) }
 
     executedReceipt?.let { receipt ->
@@ -118,6 +131,10 @@ fun TradeTicketScreen(
         )
         InvestmentAccountingEngine.validateOrder(tempAccount, asset, side, inputMode, numericValue)
     }
+    val requiresBiometricConfirmation = breakdown != null &&
+        validation is OrderValidationResult.Valid &&
+        biometricSettings?.requiresTradeBiometric(breakdown.netTotalEgp) == true &&
+        onVerifyHighValueTrade != null
 
     LazyColumn(
         modifier = Modifier
@@ -397,13 +414,40 @@ fun TradeTicketScreen(
             }
         }
 
+        if (requiresBiometricConfirmation) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.accentBrassSoft)
+                        .padding(12.dp)
+                        .testTag("invest_trade_high_value_badge"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.Fingerprint, contentDescription = null, tint = p.accentBrass)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = tr(
+                            "صفقة عالية القيمة (≥ ${formatEgp(biometricSettings?.highValueThresholdEgp ?: 10_000.0, true)}) — تتطلب تأكيد البصمة أو Credential Manager قبل التنفيذ.",
+                            "High-value trade (≥ ${formatEgp(biometricSettings?.highValueThresholdEgp ?: 10_000.0, false)}) — requires Fingerprint/Face or Credential Manager verification.",
+                        ),
+                        style = AppText.body.copy(color = p.primaryText, fontWeight = FontWeight.SemiBold, fontSize = 11.5.sp),
+                    )
+                }
+            }
+        }
+
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Button(
-                    onClick = { showReviewDialog = true },
+                    onClick = {
+                        tradeBiometricError = null
+                        showReviewDialog = true
+                    },
                     enabled = validation is OrderValidationResult.Valid,
                     modifier = Modifier
                         .weight(1f)
@@ -445,8 +489,40 @@ fun TradeTicketScreen(
     }
 
     if (showReviewDialog && breakdown != null) {
+        fun triggerBiometricVerification(useCredentialManager: Boolean) {
+            val verifier = onVerifyHighValueTrade ?: return
+            if (isVerifyingTrade) return
+            tradeBiometricError = null
+            isVerifyingTrade = true
+            coroutineScope.launch {
+                val result = verifier(side, breakdown.netTotalEgp, useCredentialManager)
+                isVerifyingTrade = false
+                when (result) {
+                    is BiometricVerificationResult.Verified -> {
+                        showReviewDialog = false
+                        executedReceipt = onSubmitOrder(side, inputMode, executionMode, numericValue)
+                    }
+                    BiometricVerificationResult.Cancelled -> {
+                        tradeBiometricError = if (isAr) {
+                            "تم إلغاء التحقق الحيوي. لم يتم تنفيذ الصفقة."
+                        } else {
+                            "Biometric verification cancelled. Order was not submitted."
+                        }
+                    }
+                    is BiometricVerificationResult.Error -> {
+                        tradeBiometricError = if (isAr) result.messageAr else result.messageEn
+                    }
+                }
+            }
+        }
+
         AlertDialog(
-            onDismissRequest = { showReviewDialog = false },
+            onDismissRequest = {
+                if (!isVerifyingTrade) {
+                    showReviewDialog = false
+                    tradeBiometricError = null
+                }
+            },
             containerColor = p.surface,
             title = {
                 Text(
@@ -455,7 +531,10 @@ fun TradeTicketScreen(
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     InfoPairRow(
                         label = tr("الأصل", "Asset"),
                         value = "${asset.symbol} · ${if (isAr) asset.nameAr else asset.nameEn}",
@@ -477,23 +556,108 @@ fun TradeTicketScreen(
                         value = formatEgp(breakdown.netTotalEgp, isAr),
                         valueColor = p.accentBrass,
                     )
+
+                    if (requiresBiometricConfirmation) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().testTag("invest_review_biometric_notice"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = p.accentBrassSoft,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Outlined.Fingerprint, contentDescription = null, tint = p.accentBrass, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = tr(
+                                        "يتطلب تنفيذ هذه الصفقة التحقق بالبصمة / الوجه أو Credential Manager.",
+                                        "High-value order: Fingerprint, Face Unlock, or Credential Manager required.",
+                                    ),
+                                    style = AppText.body.copy(color = p.primaryText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                                )
+                            }
+                        }
+
+                        tradeBiometricError?.let { err ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().testTag("invest_trade_biometric_error"),
+                                shape = RoundedCornerShape(10.dp),
+                                color = p.lossBackground,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = p.lossText, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = err,
+                                        style = AppText.body.copy(color = p.lossText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = { triggerBiometricVerification(useCredentialManager = true) },
+                            enabled = !isVerifyingTrade,
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("invest_trade_cred_mgr_verify_btn"),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, p.accentBrass),
+                        ) {
+                            Icon(Icons.Outlined.Key, contentDescription = null, tint = p.accentBrass, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = tr("التحقق عبر Credential Manager", "Verify via Credential Manager"),
+                                style = AppText.body.copy(color = p.accentBrass, fontWeight = FontWeight.Bold, fontSize = 12.sp),
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showReviewDialog = false
-                        executedReceipt = onSubmitOrder(side, inputMode, executionMode, numericValue)
+                        if (requiresBiometricConfirmation) {
+                            triggerBiometricVerification(useCredentialManager = false)
+                        } else {
+                            showReviewDialog = false
+                            executedReceipt = onSubmitOrder(side, inputMode, executionMode, numericValue)
+                        }
                     },
+                    enabled = !isVerifyingTrade,
                     modifier = Modifier.testTag("invest_confirm_execute_btn"),
                     colors = ButtonDefaults.buttonColors(containerColor = p.accentBrass, contentColor = Color.White),
                 ) {
-                    Text(tr("تأكيد التنفيذ", "Confirm Order"), fontWeight = FontWeight.Bold)
+                    if (isVerifyingTrade) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    } else if (requiresBiometricConfirmation) {
+                        Icon(Icons.Outlined.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = if (requiresBiometricConfirmation) {
+                            tr("تأكيد بالبصمة والتنفيذ", "Verify & Execute")
+                        } else {
+                            tr("تأكيد التنفيذ", "Confirm Order")
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = { showReviewDialog = false },
+                    onClick = {
+                        showReviewDialog = false
+                        tradeBiometricError = null
+                    },
+                    enabled = !isVerifyingTrade,
                     modifier = Modifier.testTag("invest_cancel_review_btn"),
                 ) {
                     Text(tr("تعديل", "Edit"), color = p.secondaryText)

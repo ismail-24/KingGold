@@ -2,10 +2,10 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -33,7 +33,14 @@ import com.example.ui.auth.GoogleAuthHelper
 import com.example.ui.auth.authStateFlow
 import com.example.ui.navigation.KingGoldNavHost
 import com.example.ui.navigation.Routes
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.security.AndroidCredentialBiometricGateway
+import com.example.security.DataStoreBiometricSecurityStore
 import com.example.ui.state.AdminApprovalViewModel
+import com.example.ui.state.BiometricSecurityViewModel
 import com.example.ui.state.InvestmentViewModel
 import com.example.ui.state.KingGoldViewModel
 import com.example.ui.state.MerchantRegistrationViewModel
@@ -45,7 +52,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val pendingRouteState = mutableStateOf<String?>(null)
 
@@ -98,6 +105,7 @@ private data class UserSessionViewModels(
     val merchantRegistrationViewModel: MerchantRegistrationViewModel,
     val adminApprovalViewModel: AdminApprovalViewModel,
     val investmentViewModel: InvestmentViewModel,
+    val biometricSecurityViewModel: BiometricSecurityViewModel,
 )
 
 @Composable
@@ -108,6 +116,7 @@ private fun AppContent(
     // Single centralized NavHostController created at the app's main entry point.
     val navController: NavHostController = rememberNavController()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
@@ -118,11 +127,31 @@ private fun AppContent(
         rememberUserSessionViewModels(auth = auth, user = user)
     }
 
+    DisposableEffect(lifecycleOwner, sessionViewModels, context) {
+        sessionViewModels?.biometricSecurityViewModel?.refreshCapability(context)
+        val observer = LifecycleEventObserver { _, event ->
+            val bioVm = sessionViewModels?.biometricSecurityViewModel ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_STOP -> bioVm.onAppEnteredBackground()
+                Lifecycle.Event.ON_START -> {
+                    bioVm.refreshCapability(context)
+                    bioVm.onAppReturnedForeground()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     KingGoldNavHost(
         viewModel = sessionViewModels?.kingGoldViewModel,
         merchantRegistrationViewModel = sessionViewModels?.merchantRegistrationViewModel,
         adminApprovalViewModel = sessionViewModels?.adminApprovalViewModel,
         investmentViewModel = sessionViewModels?.investmentViewModel,
+        biometricSecurityViewModel = sessionViewModels?.biometricSecurityViewModel,
         navController = navController,
         startDestination = Routes.SPLASH,
         isAuthenticated = currentUser != null,
@@ -225,11 +254,27 @@ private fun rememberUserSessionViewModels(
                 }
             },
         )
+        val biometricSecurityViewModel: BiometricSecurityViewModel = viewModel(
+            key = "bio_sec_${user.uid}",
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY]) {
+                        "APPLICATION_KEY missing from CreationExtras"
+                    }
+                    BiometricSecurityViewModel(
+                        userId = user.uid,
+                        store = DataStoreBiometricSecurityStore(app),
+                        gateway = AndroidCredentialBiometricGateway(),
+                    )
+                }
+            },
+        )
         UserSessionViewModels(
             kingGoldViewModel = kingGoldViewModel,
             merchantRegistrationViewModel = merchantRegistrationViewModel,
             adminApprovalViewModel = adminApprovalViewModel,
             investmentViewModel = investmentViewModel,
+            biometricSecurityViewModel = biometricSecurityViewModel,
         )
     }
 }

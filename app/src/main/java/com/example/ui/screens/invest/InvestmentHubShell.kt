@@ -60,12 +60,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.InvestmentCategory
 import com.example.model.InvestmentHubTab
 import com.example.model.OrderSide
 import com.example.ui.state.AiInvestmentAdvisorViewModel
+import com.example.ui.state.BiometricSecurityViewModel
 import com.example.ui.state.InvestmentUiState
 import com.example.ui.state.InvestmentViewModel
 import com.example.ui.theme.AppText
@@ -82,10 +84,13 @@ private sealed interface InvestSubRoute {
 fun InvestmentHubShell(
     investmentViewModel: InvestmentViewModel,
     aiAdvisorViewModel: AiInvestmentAdvisorViewModel = viewModel(),
+    biometricSecurityViewModel: BiometricSecurityViewModel? = null,
     initialTab: InvestmentHubTab = InvestmentHubTab.OVERVIEW,
     onExitToKingGold: () -> Unit,
 ) {
+    val context = LocalContext.current
     val uiState by investmentViewModel.uiState.collectAsStateWithLifecycle()
+    val biometricState = biometricSecurityViewModel?.uiState?.collectAsStateWithLifecycle()?.value
     var subRoute by remember { mutableStateOf<InvestSubRoute>(InvestSubRoute.TabRoot) }
     var initializedTab by rememberSaveable { mutableStateOf(false) }
 
@@ -165,6 +170,23 @@ fun InvestmentHubShell(
                             initialSide = route.side,
                             availableCashEgp = uiState.portfolioSummary.availableCashEgp,
                             holdingSnapshot = uiState.holdingFor(asset.id),
+                            biometricSettings = biometricState?.settings,
+                            onVerifyHighValueTrade = if (biometricSecurityViewModel != null) {
+                                { side, netTotalEgp, useCredMgr ->
+                                    biometricSecurityViewModel.verifyHighValueTrade(
+                                        context = context,
+                                        symbol = asset.symbol,
+                                        actionLabelAr = side.labelAr,
+                                        actionLabelEn = side.labelEn,
+                                        formattedTotalAr = formatEgp(netTotalEgp, isArabic = true),
+                                        formattedTotalEn = formatEgp(netTotalEgp, isArabic = false),
+                                        useCredentialManager = useCredMgr,
+                                        isArabic = uiState.isArabic,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                             onBack = { subRoute = InvestSubRoute.AssetDetail(asset.id) },
                             onSubmitOrder = { side, inputMode, execMode, value ->
                                 investmentViewModel.submitPaperOrder(
@@ -245,6 +267,44 @@ fun InvestmentHubShell(
                                     onSetLanguage = investmentViewModel::setLanguage,
                                     onToggleDarkMode = investmentViewModel::toggleDarkMode,
                                     onToggleLiveSimulation = investmentViewModel::toggleLiveMarketSimulation,
+                                    biometricState = biometricState,
+                                    onToggleAppLock = { enabled ->
+                                        biometricSecurityViewModel?.enableOrToggleAppLock(
+                                            context = context,
+                                            enabled = enabled,
+                                            isArabic = uiState.isArabic,
+                                        )
+                                    },
+                                    onToggleHighValueTradeConfirm = { enabled ->
+                                        biometricSecurityViewModel?.setConfirmHighValueTrades(
+                                            enabled = enabled,
+                                            isArabic = uiState.isArabic,
+                                        )
+                                    },
+                                    onSelectBiometricThreshold = { threshold ->
+                                        biometricSecurityViewModel?.setHighValueThresholdEgp(threshold)
+                                    },
+                                    onTestBiometric = {
+                                        biometricSecurityViewModel?.testBiometricOrCredentialManager(
+                                            context = context,
+                                            useCredentialManager = false,
+                                            isArabic = uiState.isArabic,
+                                        )
+                                    },
+                                    onTestCredentialManager = {
+                                        biometricSecurityViewModel?.testBiometricOrCredentialManager(
+                                            context = context,
+                                            useCredentialManager = true,
+                                            isArabic = uiState.isArabic,
+                                        )
+                                    },
+                                    onOpenBiometricEnrollment = {
+                                        biometricSecurityViewModel?.openDeviceBiometricEnrollment(context)
+                                    },
+                                    onLockAppNow = {
+                                        biometricSecurityViewModel?.lockAppNow()
+                                        onExitToKingGold()
+                                    },
                                 )
                             }
                         },

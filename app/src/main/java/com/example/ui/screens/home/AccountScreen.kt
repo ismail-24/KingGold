@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Sell
@@ -57,7 +58,9 @@ import androidx.compose.ui.unit.sp
 import com.example.data.KingGoldRepository
 import com.example.model.KycStatus
 import com.example.model.MoneyUtils
+import com.example.ui.components.BiometricSecurityModalSheet
 import com.example.ui.components.SealBadge
+import com.example.ui.state.BiometricSecurityUiState
 import com.example.ui.state.KingGoldUiState
 import com.example.ui.theme.AppColors
 import com.example.ui.theme.AppText
@@ -80,8 +83,18 @@ fun AccountScreen(
     onOpenInvestmentHub: () -> Unit = {},
     onSelectPaymentMethod: (String) -> Unit,
     onLogout: () -> Unit,
+    biometricState: BiometricSecurityUiState? = null,
+    onRefreshBiometricCapability: () -> Unit = {},
+    onToggleAppLock: (Boolean) -> Unit = {},
+    onToggleHighValueTradeConfirm: (Boolean) -> Unit = {},
+    onSelectBiometricThreshold: (Double) -> Unit = {},
+    onTestBiometric: () -> Unit = {},
+    onTestCredentialManager: () -> Unit = {},
+    onOpenBiometricEnrollment: () -> Unit = {},
+    onLockAppNow: () -> Unit = {},
 ) {
     var showPaymentMethodsSheet by remember { mutableStateOf(false) }
+    var showBiometricSecuritySheet by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
 
     val accountSubtitle = uiState.userEmail.ifBlank {
@@ -293,6 +306,38 @@ fun AccountScreen(
                 )
             }
 
+            if (biometricState != null) {
+                item {
+                    val secSubtitle = buildString {
+                        append(
+                            if (biometricState.settings.appUnlockEnabled) {
+                                "قفل التطبيق مفعّل"
+                            } else {
+                                "قفل التطبيق معطّل"
+                            },
+                        )
+                        append(" · ")
+                        append(
+                            if (biometricState.settings.confirmHighValueTrades) {
+                                "تأكيد الصفقات ≥ ${biometricState.settings.highValueThresholdEgp.toInt()} ج.م"
+                            } else {
+                                "تأكيد الصفقات معطّل"
+                            },
+                        )
+                    }
+                    AccountMenuTile(
+                        icon = Icons.Outlined.Fingerprint,
+                        title = "الأمان والبصمة (Fingerprint / Face Unlock)",
+                        subtitle = secSubtitle,
+                        onClick = {
+                            onRefreshBiometricCapability()
+                            showBiometricSecuritySheet = true
+                        },
+                        modifier = Modifier.testTag("account_biometric_security_tile"),
+                    )
+                }
+            }
+
             item {
                 AccountMenuTile(
                     icon = Icons.Outlined.NotificationsNone,
@@ -371,6 +416,21 @@ fun AccountScreen(
                 }
             }
         }
+    }
+
+    if (showBiometricSecuritySheet && biometricState != null) {
+        BiometricSecurityModalSheet(
+            uiState = biometricState,
+            isArabic = true,
+            onDismiss = { showBiometricSecuritySheet = false },
+            onToggleAppLock = onToggleAppLock,
+            onToggleHighValueTradeConfirm = onToggleHighValueTradeConfirm,
+            onSelectThreshold = onSelectBiometricThreshold,
+            onTestBiometric = onTestBiometric,
+            onTestCredentialManager = onTestCredentialManager,
+            onOpenEnrollmentSettings = onOpenBiometricEnrollment,
+            onLockAppNow = onLockAppNow,
+        )
     }
 
     if (showLogoutDialog) {

@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.RestartAlt
@@ -403,27 +404,33 @@ fun InvestmentSettingsScreen(
     onSetLanguage: (InvestmentLanguage) -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
     onToggleLiveSimulation: (Boolean) -> Unit,
+    biometricState: com.example.ui.state.BiometricSecurityUiState? = null,
+    onToggleAppLock: (Boolean) -> Unit = {},
+    onToggleHighValueTradeConfirm: (Boolean) -> Unit = {},
+    onSelectBiometricThreshold: (Double) -> Unit = {},
+    onTestBiometric: () -> Unit = {},
+    onTestCredentialManager: () -> Unit = {},
+    onOpenBiometricEnrollment: () -> Unit = {},
+    onLockAppNow: () -> Unit = {},
 ) {
     val p = LocalInvestPalette.current
     val settings = uiState.accountData.settings
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
             .testTag("invest_settings_list"),
-        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            Text(
-                text = tr("إعدادات منصة الاستثمار", "Investment Platform Settings"),
-                style = AppText.display.copy(fontSize = 18.sp, color = p.primaryText),
-            )
-        }
+        Text(
+            text = tr("إعدادات منصة الاستثمار", "Investment Platform Settings"),
+            style = AppText.display.copy(fontSize = 18.sp, color = p.primaryText),
+        )
 
         // Language & RTL/LTR toggle
-        item {
-            Card(
+        Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = p.surface),
@@ -461,12 +468,10 @@ fun InvestmentSettingsScreen(
                         }
                     }
                 }
-            }
         }
 
         // Dark Mode & Live Price Simulation toggles
-        item {
-            Card(
+        Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = p.surface),
@@ -519,12 +524,30 @@ fun InvestmentSettingsScreen(
                         )
                     }
                 }
-            }
+        }
+
+        if (biometricState != null) {
+            com.example.ui.components.BiometricSecurityControlsCard(
+                uiState = biometricState,
+                isArabic = uiState.isArabic,
+                surfaceColor = p.surface,
+                elevatedColor = p.surfaceElevated,
+                primaryTextColor = p.primaryText,
+                secondaryTextColor = p.secondaryText,
+                accentColor = p.accentBrass,
+                borderColor = p.border,
+                onToggleAppLock = onToggleAppLock,
+                onToggleHighValueTradeConfirm = onToggleHighValueTradeConfirm,
+                onSelectThreshold = onSelectBiometricThreshold,
+                onTestBiometric = onTestBiometric,
+                onTestCredentialManager = onTestCredentialManager,
+                onOpenEnrollmentSettings = onOpenBiometricEnrollment,
+                onLockAppNow = onLockAppNow,
+            )
         }
 
         // Production Licensing & Architecture Notice
-        item {
-            Card(
+        Card(
                 modifier = Modifier.fillMaxWidth().testTag("invest_licensing_notice_card"),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = p.surfaceElevated),
@@ -546,7 +569,6 @@ fun InvestmentSettingsScreen(
                         ),
                         style = AppText.body.copy(color = p.secondaryText, fontSize = 12.sp, lineHeight = 19.sp),
                     )
-                }
             }
         }
     }

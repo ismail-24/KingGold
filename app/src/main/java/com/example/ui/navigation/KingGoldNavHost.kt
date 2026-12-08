@@ -39,7 +39,9 @@ import com.example.ui.screens.home.NearbyShopsMapScreen
 import com.example.ui.screens.home.OrdersScreen
 import com.example.ui.screens.sell.SellGoldScreen
 import com.example.ui.screens.vault.VaultWalletScreen
+import com.example.ui.components.BiometricAppLockScreen
 import com.example.ui.state.AdminApprovalViewModel
+import com.example.ui.state.BiometricSecurityViewModel
 import com.example.ui.state.InvestmentViewModel
 import com.example.ui.state.KingGoldViewModel
 import com.example.ui.state.MerchantRegistrationViewModel
@@ -54,6 +56,8 @@ fun KingGoldNavHost(
     merchantRegistrationViewModel: MerchantRegistrationViewModel? = null,
     adminApprovalViewModel: AdminApprovalViewModel? = null,
     investmentViewModel: InvestmentViewModel? = null,
+    biometricSecurityViewModel: BiometricSecurityViewModel? = null,
+    autoPromptBiometricLock: Boolean = true,
     navController: NavHostController = rememberNavController(),
     startDestination: String = Routes.HOME,
     isAuthenticated: Boolean = viewModel != null,
@@ -231,13 +235,16 @@ fun KingGoldNavHost(
         }
     }
 
-    HomeNavigationShell(
-        selectedTab = if (isAuthorized) currentHomeTab else null,
-        onSelectTab = { nextTab ->
-            viewModel?.clearActionMessages()
-            navController.navigateToHomeTab(nextTab, isAuthenticated = isAuthorized)
-        },
-    ) {
+    val biometricState = biometricSecurityViewModel?.uiState?.collectAsStateWithLifecycle()?.value
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        HomeNavigationShell(
+            selectedTab = if (isAuthorized) currentHomeTab else null,
+            onSelectTab = { nextTab ->
+                viewModel?.clearActionMessages()
+                navController.navigateToHomeTab(nextTab, isAuthenticated = isAuthorized)
+            },
+        ) {
         NavHost(
             navController = navController,
             startDestination = initialStartDestination,
@@ -481,6 +488,35 @@ fun KingGoldNavHost(
                         onOpenInvestmentHub = { navController.navigateSingleTop(Routes.investHub(), isAuthorized) },
                         onSelectPaymentMethod = vm::selectPaymentMethod,
                         onLogout = onSignOut,
+                        biometricState = biometricState,
+                        onRefreshBiometricCapability = { biometricSecurityViewModel?.refreshCapability(context) },
+                        onToggleAppLock = { enabled ->
+                            biometricSecurityViewModel?.enableOrToggleAppLock(context, enabled, isArabic = true)
+                        },
+                        onToggleHighValueTradeConfirm = { enabled ->
+                            biometricSecurityViewModel?.setConfirmHighValueTrades(enabled, isArabic = true)
+                        },
+                        onSelectBiometricThreshold = { threshold ->
+                            biometricSecurityViewModel?.setHighValueThresholdEgp(threshold)
+                        },
+                        onTestBiometric = {
+                            biometricSecurityViewModel?.testBiometricOrCredentialManager(
+                                context = context,
+                                useCredentialManager = false,
+                                isArabic = true,
+                            )
+                        },
+                        onTestCredentialManager = {
+                            biometricSecurityViewModel?.testBiometricOrCredentialManager(
+                                context = context,
+                                useCredentialManager = true,
+                                isArabic = true,
+                            )
+                        },
+                        onOpenBiometricEnrollment = {
+                            biometricSecurityViewModel?.openDeviceBiometricEnrollment(context)
+                        },
+                        onLockAppNow = { biometricSecurityViewModel?.lockAppNow() },
                     )
                 }
             }
@@ -492,6 +528,30 @@ fun KingGoldNavHost(
                 merchantRegistrationViewModel = merchantRegistrationViewModel,
                 adminApprovalViewModel = adminApprovalViewModel,
                 investmentViewModel = investmentViewModel,
+                biometricSecurityViewModel = biometricSecurityViewModel,
+                onSignOut = onSignOut,
+            )
+        }
+    }
+
+        if (splashCompleted && isAuthorized && biometricState?.isAppLocked == true) {
+            val activeUserState = viewModel?.uiState?.collectAsStateWithLifecycle()?.value
+            val isLockArabic = investmentViewModel?.uiState?.collectAsStateWithLifecycle()?.value?.isArabic ?: true
+            BiometricAppLockScreen(
+                uiState = biometricState,
+                userDisplayName = activeUserState?.userName.orEmpty(),
+                userEmail = activeUserState?.userEmail.orEmpty(),
+                isArabic = isLockArabic,
+                autoPromptOnShow = autoPromptBiometricLock,
+                onUnlockBiometrics = {
+                    biometricSecurityViewModel?.unlockAppWithBiometrics(context, isArabic = isLockArabic)
+                },
+                onUnlockCredentialManager = {
+                    biometricSecurityViewModel?.unlockAppWithCredentialManager(context, isArabic = isLockArabic)
+                },
+                onOpenEnrollmentSettings = {
+                    biometricSecurityViewModel?.openDeviceBiometricEnrollment(context)
+                },
                 onSignOut = onSignOut,
             )
         }
