@@ -335,11 +335,72 @@ data class InvestmentAccountData(
     val transactions: List<InvestmentTransaction> = emptyList(),
     val watchlistIds: Set<String> = emptySet(),
     val settings: InvestmentSettings = InvestmentSettings(),
+    val targetAssetAllocations: Map<String, Double> = emptyMap(),
 ) {
     companion object {
         const val DEFAULT_VIRTUAL_CASH_EGP = 100_000.0
     }
 }
+
+@Keep
+enum class RebalanceActionType(val labelAr: String, val labelEn: String) {
+    BUY("شراء لتعزيز الوزن", "Buy to Increase"),
+    SELL("بيع لتخفيف الوزن", "Sell to Trim"),
+    HOLD("متوازن (ضمن النطاق)", "On Target (Hold)"),
+}
+
+@Keep
+enum class RebalancePreset(val labelAr: String, val labelEn: String) {
+    EQUAL_WEIGHT("توزيع متساوٍ", "Equal Weight"),
+    CURRENT_MIX("التوزيع الحالي", "Current Mix"),
+    GOLD_ANCHOR("محفظة متوازنة بالذهب", "Gold-Anchored Mix"),
+}
+
+@Keep
+data class RebalanceSuggestionItem(
+    val asset: InvestmentAsset,
+    val ownedUnits: Double,
+    val currentValueEgp: Double,
+    val currentPct: Double,
+    val targetPct: Double,
+    val targetValueEgp: Double,
+    val driftPct: Double,
+    val deltaEgp: Double,
+    val actionType: RebalanceActionType,
+    val suggestedOrderAmountEgp: Double,
+    val suggestedUnits: Double,
+    val isFullExitSell: Boolean,
+    val estimatedFeeEgp: Double,
+    val estimatedNetImpactEgp: Double,
+    val statusNoteAr: String,
+    val statusNoteEn: String,
+)
+
+@Keep
+data class RebalancePlan(
+    val rebalanceBaseEgp: Double = 0.0,
+    val includeAvailableCash: Boolean = false,
+    val targetSumPct: Double = 0.0,
+    val isTargetSumValid: Boolean = false,
+    val maxAbsDriftPct: Double = 0.0,
+    val totalBuyEgp: Double = 0.0,
+    val totalSellEgp: Double = 0.0,
+    val estimatedTotalFeesEgp: Double = 0.0,
+    val projectedRemainingCashEgp: Double = 0.0,
+    val hasCashShortfallAfterSells: Boolean = false,
+    val items: List<RebalanceSuggestionItem> = emptyList(),
+) {
+    val actionableCount: Int
+        get() = items.count { it.actionType != RebalanceActionType.HOLD }
+}
+
+@Keep
+data class RebalanceExecutionSummary(
+    val executedOrders: List<InvestmentOrder>,
+    val completedCount: Int,
+    val rejectedCount: Int,
+    val totalVolumeEgp: Double,
+)
 
 @Keep
 data class GrowthSimulationInput(

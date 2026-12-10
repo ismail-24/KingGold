@@ -9,15 +9,19 @@ import com.example.data.GlobalGoldPriceService
 import com.example.data.InMemorySearchHistoryStore
 import com.example.data.KingGoldRepository
 import com.example.data.MarketNewsGateway
+import com.example.data.PreciousMetalsFeedResult
 import com.example.data.SearchHistoryHelper
 import com.example.data.SearchHistoryStore
 import com.example.data.remote.FirestoreKingGoldRepository
 import com.example.data.remote.FirestoreMarketplaceRepository
+import com.example.data.remote.FirestorePriceAlertRepository
+import com.example.data.remote.FirestoreSupportRepository
 import com.example.data.remote.FirestoreVaultRepository
 import com.example.data.remote.GoldShopLocationRecord
 import com.example.data.remote.OrderItemRecord
 import com.example.data.remote.UserCartRecord
 import com.example.data.remote.UserPreferencesRecord
+import com.example.model.AlertTradeIntent
 import com.example.model.AuditLogRecord
 import com.example.model.CartItem
 import com.example.model.DailyGoldPrice
@@ -41,12 +45,24 @@ import com.example.model.MoneyUtils
 import com.example.model.OrderStatus
 import com.example.model.PaymentMethod
 import com.example.model.PlatformPricingConfig
+import com.example.model.PreciousMetal
+import com.example.model.PreciousMetalQuote
+import com.example.model.PriceAlertEvaluator
+import com.example.model.PriceAlertRule
 import com.example.model.Product
 import com.example.model.ProductCategory
 import com.example.model.SellGoldRequest
 import com.example.model.SellRequestStatus
 import com.example.model.Shop
 import com.example.model.ShopSortOption
+import com.example.model.SupportCategory
+import com.example.model.SupportMessage
+import com.example.model.SupportPriority
+import com.example.model.SupportSenderRole
+import com.example.model.SupportTicket
+import com.example.model.SupportTicketStatus
+import com.example.model.SupportTicketValidator
+import com.example.model.TriggeredPriceAlertLog
 import com.example.model.WalletSummary
 import com.example.model.WithdrawalDeliveryType
 import com.example.model.WithdrawalRequest
@@ -127,6 +143,11 @@ data class KingGoldUiState(
     val priceAlertKarat: Int = 24,
     val priceAlertTarget: String = "6000",
     val fcmToken: String? = null,
+    val preciousMetalQuotes: Map<PreciousMetal, PreciousMetalQuote> = emptyMap(),
+    val priceAlerts: List<PriceAlertRule> = emptyList(),
+    val triggeredAlertHistory: List<TriggeredPriceAlertLog> = emptyList(),
+    val isRealTimeMonitoringActive: Boolean = false,
+    val lastMonitorTickAtMs: Long? = null,
     val favoriteShopIds: Set<String> = emptySet(),
     val favoriteProductKeys: Set<String> = emptySet(),
     val favoritesOnlyFilter: Boolean = false,
@@ -143,6 +164,13 @@ data class KingGoldUiState(
     val depositRequests: List<DepositRequest> = emptyList(),
     val allDepositsAdmin: List<DepositRequest> = emptyList(),
     val auditLogsAdmin: List<AuditLogRecord> = emptyList(),
+    val supportTickets: List<SupportTicket> = emptyList(),
+    val allSupportTicketsAdmin: List<SupportTicket> = emptyList(),
+    val selectedSupportTicketId: String? = null,
+    val selectedTicketMessages: List<SupportMessage> = emptyList(),
+    val supportDraftCategory: SupportCategory = SupportCategory.ORDERS_ESCROW,
+    val supportDraftOrderId: String? = null,
+    val supportDraftSubject: String = "",
     val actionBannerMessage: String? = null,
     val actionErrorMessage: String? = null,
     val isActionBusy: Boolean = false,
@@ -262,6 +290,24 @@ data class KingGoldUiState(
 
     fun gramPrice(karat: Int): Double =
         prices.firstOrNull { it.karat == karat }?.pricePerGram ?: KingGoldRepository.gramPrice(karat)
+
+    fun metalPrice(metal: PreciousMetal): Double {
+        val quoted = preciousMetalQuotes[metal]?.pricePerGramEgp
+        if (quoted != null && quoted > 0.0) return quoted
+        return when (metal) {
+            PreciousMetal.GOLD_24K -> gramPrice(24)
+            PreciousMetal.GOLD_21K -> gramPrice(21)
+            PreciousMetal.GOLD_18K -> gramPrice(18)
+            PreciousMetal.GOLD_POUND -> gramPrice(21) * 8.0
+            PreciousMetal.SILVER,
+            PreciousMetal.PLATINUM,
+            PreciousMetal.PALLADIUM,
+            -> 0.0
+        }
+    }
+
+    val activePriceAlertCount: Int
+        get() = priceAlerts.count { it.enabled }
 
     fun effectivePurchaseGramPiasters(karat: Int): Long =
         if (hasRemotePricingConfig) {
@@ -404,6 +450,23 @@ data class KingGoldUiState(
             thresholdText = priceAlertTarget,
             currentKaratPrice = gramPrice(priceAlertKarat),
         ) != null
+
+    val openSupportTicketCount: Int
+        get() = supportTickets.count {
+            it.status == SupportTicketStatus.OPEN || it.status == SupportTicketStatus.IN_PROGRESS
+        }
+
+    val openSupportTicketsAdminCount: Int
+        get() = allSupportTicketsAdmin.count {
+            it.status == SupportTicketStatus.OPEN || it.status == SupportTicketStatus.IN_PROGRESS
+        }
+
+    val selectedSupportTicket: SupportTicket?
+        get() {
+            val id = selectedSupportTicketId ?: return null
+            return supportTickets.firstOrNull { it.id == id }
+                ?: allSupportTicketsAdmin.firstOrNull { it.id == id }
+        }
 }
 
 class KingGoldViewModel(
@@ -419,6 +482,9 @@ class KingGoldViewModel(
     private val marketNewsGateway: MarketNewsGateway = FirebaseMarketNewsGateway(),
     autoFetchPrices: Boolean = firestoreRepository != null,
     private val searchHistoryStore: SearchHistoryStore = InMemorySearchHistoryStore(),
+    private val supportRepository: FirestoreSupportRepository? = null,
+    private val priceAlertRepository: FirestorePriceAlertRepository? = null,
+    private val onMultiMetalAlertTriggered: ((rule: PriceAlertRule, currentPriceEgp: Double) -> Unit)? = null,
 ) : ViewModel() {
 
     private val isAdminUser = userEmail.equals(ADMIN_EMAIL, ignoreCase = true)
@@ -437,6 +503,9 @@ class KingGoldViewModel(
     private var cartSyncJob: Job? = null
     private var merchantAuditJob: Job? = null
     private var marketNewsJob: Job? = null
+    private var ticketMessagesJob: Job? = null
+    private var realTimeMonitorJob: Job? = null
+    private val localSupportMessages = LinkedHashMap<String, MutableList<SupportMessage>>()
     private var hasLocalCartEdits = false
     private var lastNotifiedThresholdSignature: Triple<Int, Double, Double>? = null
 
@@ -455,9 +524,45 @@ class KingGoldViewModel(
         if (vaultRepository != null && currentUserId != null) {
             startVaultSync(vaultRepository, currentUserId)
         }
+        if (supportRepository != null && currentUserId != null) {
+            startSupportSync(supportRepository, currentUserId)
+        }
+        if (priceAlertRepository != null && currentUserId != null) {
+            startPriceAlertSync(priceAlertRepository, currentUserId)
+        }
         if (autoFetchPrices) {
             refreshGlobalGoldPrices()
             refreshMarketNews()
+            startRealTimePriceMonitor()
+        }
+    }
+
+    private fun startPriceAlertSync(repo: FirestorePriceAlertRepository, uid: String) {
+        collectSafeFlow(repo.observePriceAlerts(uid), "تعذّر مزامنة تنبيهات الأسعار") { alerts ->
+            _uiState.update { it.copy(priceAlerts = alerts, firestoreSyncError = null) }
+            evaluateMultiMetalPriceAlerts()
+        }
+    }
+
+    private fun startRealTimePriceMonitor() {
+        realTimeMonitorJob?.cancel()
+        _uiState.update { it.copy(isRealTimeMonitoringActive = true) }
+        realTimeMonitorJob = viewModelScope.launch {
+            while (true) {
+                delay(REALTIME_MONITOR_INTERVAL_MS)
+                refreshGlobalGoldPrices()
+            }
+        }
+    }
+
+    private fun startSupportSync(repo: FirestoreSupportRepository, uid: String) {
+        collectSafeFlow(repo.observeUserTickets(uid), "تعذّر مزامنة تذاكر خدمة العملاء") { list ->
+            _uiState.update { it.copy(supportTickets = list) }
+        }
+        if (isAdminUser) {
+            collectSafeFlow(repo.observeAllTicketsAdmin(), "تعذّر مزامنة قائمة خدمة العملاء للإدارة") { list ->
+                _uiState.update { it.copy(allSupportTicketsAdmin = list) }
+            }
         }
     }
 
@@ -620,15 +725,24 @@ class KingGoldViewModel(
                     KaratPrice(18, "عيار 18", p18, pct),
                     KaratPrice(0, "الجنيه", p21 * 8.0, pct),
                 )
+                val goldQuotes = GlobalGoldPriceService.buildGoldQuotesFromKaratPrices(
+                    prices = updatedPrices,
+                    usdPerOunceGold = (_uiState.value.goldFeedStatus as? GoldFeedStatus.Live)?.usdPerOunce,
+                    usdToEgpRate = (_uiState.value.goldFeedStatus as? GoldFeedStatus.Live)?.usdToEgpRate ?: 49.5,
+                    isLive = _uiState.value.goldFeedStatus is GoldFeedStatus.Live,
+                )
                 _uiState.update {
                     it.copy(
                         platformPricing = cfg,
                         hasRemotePricingConfig = true,
                         prices = updatedPrices,
+                        preciousMetalQuotes = it.preciousMetalQuotes + goldQuotes,
+                        lastMonitorTickAtMs = System.currentTimeMillis(),
                     )
                 }
                 onPricesSynced?.invoke(updatedPrices, _uiState.value.goldFeedStatus)
                 evaluateAndNotifyPriceAlert()
+                evaluateMultiMetalPriceAlerts()
             }
         }
         collectSafeFlow(repo.observeUserSellRequests(uid), "تعذّر مزامنة طلبات البيع") { list ->
@@ -1896,10 +2010,12 @@ class KingGoldViewModel(
         val p24 = event.price24k?.takeIf { it > 0.0 } ?: current.gramPrice(24)
         val p21 = event.price21k?.takeIf { it > 0.0 } ?: current.gramPrice(21)
         val p18 = event.price18k?.takeIf { it > 0.0 } ?: current.gramPrice(18)
-        val hasPriceUpdate = listOf(event.price24k, event.price21k, event.price18k).any { (it ?: 0.0) > 0.0 }
+        val hasGoldPriceUpdate = listOf(event.price24k, event.price21k, event.price18k).any { (it ?: 0.0) > 0.0 }
+        val hasPreciousMetalUpdate = listOf(event.silverPrice, event.platinumPrice, event.palladiumPrice).any { (it ?: 0.0) > 0.0 }
+        val hasAnyPriceUpdate = hasGoldPriceUpdate || hasPreciousMetalUpdate
 
-        val updatedPrices = if (hasPriceUpdate) {
-            val pct = event.changePercent ?: current.prices.firstOrNull { it.karat == 24 }?.changePercent ?: 0.0
+        val pct = event.changePercent ?: current.prices.firstOrNull { it.karat == 24 }?.changePercent ?: 0.0
+        val updatedPrices = if (hasGoldPriceUpdate) {
             listOf(
                 KaratPrice(24, "عيار 24", p24, pct),
                 KaratPrice(21, "عيار 21", p21, pct),
@@ -1910,23 +2026,326 @@ class KingGoldViewModel(
             current.prices
         }
 
-        val bannerText = if (event.triggeredKarat != null && event.triggeredThreshold != null) {
-            val directionLabel = if (event.triggeredAbove == true) "تجاوز" else "انخفض عن"
-            event.alertBody?.takeIf { it.isNotBlank() }
-                ?: "تنبيه FCM: عيار ${event.triggeredKarat} $directionLabel الحد المحدد (${event.triggeredThreshold.toInt()} ج.م)"
-        } else {
-            null
+        val fxRate = (current.goldFeedStatus as? GoldFeedStatus.Live)?.usdToEgpRate ?: 49.5
+        val updatedMetalQuotes = current.preciousMetalQuotes.toMutableMap()
+        if (hasGoldPriceUpdate) {
+            updatedMetalQuotes.putAll(
+                GlobalGoldPriceService.buildGoldQuotesFromKaratPrices(
+                    prices = updatedPrices,
+                    usdPerOunceGold = (current.goldFeedStatus as? GoldFeedStatus.Live)?.usdPerOunce,
+                    usdToEgpRate = fxRate,
+                    isLive = true,
+                ),
+            )
+        }
+        event.silverPrice?.takeIf { it > 0.0 }?.let { egp ->
+            updatedMetalQuotes[PreciousMetal.SILVER] = PreciousMetalQuote(
+                metal = PreciousMetal.SILVER,
+                pricePerGramEgp = egp,
+                pricePerOunceUsd = (egp / fxRate) * GlobalGoldPriceService.TROY_OUNCE_IN_GRAMS,
+                changePercent24h = pct,
+                isLive = true,
+            )
+        }
+        event.platinumPrice?.takeIf { it > 0.0 }?.let { egp ->
+            updatedMetalQuotes[PreciousMetal.PLATINUM] = PreciousMetalQuote(
+                metal = PreciousMetal.PLATINUM,
+                pricePerGramEgp = egp,
+                pricePerOunceUsd = (egp / fxRate) * GlobalGoldPriceService.TROY_OUNCE_IN_GRAMS,
+                changePercent24h = pct,
+                isLive = true,
+            )
+        }
+        event.palladiumPrice?.takeIf { it > 0.0 }?.let { egp ->
+            updatedMetalQuotes[PreciousMetal.PALLADIUM] = PreciousMetalQuote(
+                metal = PreciousMetal.PALLADIUM,
+                pricePerGramEgp = egp,
+                pricePerOunceUsd = (egp / fxRate) * GlobalGoldPriceService.TROY_OUNCE_IN_GRAMS,
+                changePercent24h = pct,
+                isLive = true,
+            )
+        }
+
+        val bannerText = when {
+            event.triggeredKarat != null && event.triggeredThreshold != null -> {
+                val directionLabel = if (event.triggeredAbove == true) "تجاوز" else "انخفض عن"
+                event.alertBody?.takeIf { it.isNotBlank() }
+                    ?: "تنبيه FCM: عيار ${event.triggeredKarat} $directionLabel الحد المحدد (${event.triggeredThreshold.toInt()} ج.م)"
+            }
+            event.triggeredMetal != null && event.triggeredIntent != null && event.triggeredThreshold != null -> {
+                val actionWord = if (event.triggeredIntent == AlertTradeIntent.BUY_TARGET) "فرصة شراء" else "هدف البيع"
+                event.alertBody?.takeIf { it.isNotBlank() }
+                    ?: "$actionWord: ${event.triggeredMetal.arabicName} وصل إلى الهدف (${formatAlertPriceEgp(event.triggeredThreshold)} ج.م)"
+            }
+            else -> null
         }
 
         _uiState.update { state ->
             state.copy(
                 prices = updatedPrices,
+                preciousMetalQuotes = updatedMetalQuotes,
+                lastMonitorTickAtMs = if (hasAnyPriceUpdate) System.currentTimeMillis() else state.lastMonitorTickAtMs,
                 actionBannerMessage = bannerText ?: state.actionBannerMessage,
             )
         }
-        if (hasPriceUpdate) {
+        if (hasGoldPriceUpdate) {
             onPricesSynced?.invoke(updatedPrices, _uiState.value.goldFeedStatus)
             evaluateAndNotifyPriceAlert()
+        }
+        if (hasAnyPriceUpdate) {
+            evaluateMultiMetalPriceAlerts()
+        }
+    }
+
+    fun createPriceAlertRule(
+        metal: PreciousMetal,
+        intent: AlertTradeIntent,
+        targetPriceText: String,
+        repeatAfterRearm: Boolean = true,
+        note: String = "",
+        onSuccess: () -> Unit = {},
+    ) {
+        val cleanNote = note.trim().take(PriceAlertEvaluator.MAX_NOTE_LENGTH)
+        PriceAlertEvaluator.validateRuleInput(targetPriceText, cleanNote)?.let { errMsg ->
+            _uiState.update { it.copy(actionErrorMessage = errMsg, actionBannerMessage = null) }
+            return
+        }
+        val parsedTarget = targetPriceText.trim().toDouble()
+        val nowMs = System.currentTimeMillis()
+        val repo = priceAlertRepository
+        if (repo == null) {
+            val newRule = PriceAlertRule(
+                id = "alert_${nowMs}_${_uiState.value.priceAlerts.size + 1}",
+                userId = currentUserId ?: _uiState.value.userId,
+                metal = metal,
+                intent = intent,
+                targetPriceEgp = parsedTarget,
+                enabled = true,
+                repeatAfterRearm = repeatAfterRearm,
+                wasTriggered = false,
+                note = cleanNote,
+                createdAtMs = nowMs,
+                updatedAtMs = nowMs,
+            )
+            _uiState.update { state ->
+                state.copy(
+                    priceAlerts = listOf(newRule) + state.priceAlerts,
+                    actionErrorMessage = null,
+                    actionBannerMessage = "تم تفعيل تنبيه ${intent.arabicLabel} لـ ${metal.arabicName} عند ${formatAlertPriceEgp(parsedTarget)} ج.م",
+                )
+            }
+            evaluateMultiMetalPriceAlerts()
+            onSuccess()
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isActionBusy = true, actionErrorMessage = null, actionBannerMessage = null) }
+            repo.createAlertRule(
+                metal = metal,
+                intent = intent,
+                targetPriceEgp = parsedTarget,
+                repeatAfterRearm = repeatAfterRearm,
+                note = cleanNote,
+            ).onSuccess { created ->
+                _uiState.update { state ->
+                    val merged = if (state.priceAlerts.any { it.id == created.id }) {
+                        state.priceAlerts
+                    } else {
+                        listOf(created) + state.priceAlerts
+                    }
+                    state.copy(
+                        isActionBusy = false,
+                        priceAlerts = merged,
+                        actionBannerMessage = "تم حفظ تنبيه ${intent.arabicLabel} لـ ${metal.arabicName} عند ${formatAlertPriceEgp(parsedTarget)} ج.م",
+                    )
+                }
+                evaluateMultiMetalPriceAlerts()
+                onSuccess()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isActionBusy = false,
+                        actionErrorMessage = err.localizedMessage ?: "تعذّر حفظ تنبيه السعر.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun togglePriceAlertRule(rule: PriceAlertRule, enabled: Boolean) {
+        val nowMs = System.currentTimeMillis()
+        _uiState.update { state ->
+            state.copy(
+                priceAlerts = state.priceAlerts.map { existing ->
+                    if (existing.id == rule.id) {
+                        existing.copy(
+                            enabled = enabled,
+                            wasTriggered = if (enabled) false else existing.wasTriggered,
+                            updatedAtMs = nowMs,
+                        )
+                    } else {
+                        existing
+                    }
+                },
+                actionErrorMessage = null,
+                actionBannerMessage = if (enabled) {
+                    "تم تفعيل تنبيه ${rule.metal.arabicName}"
+                } else {
+                    "تم إيقاف تنبيه ${rule.metal.arabicName} مؤقتاً"
+                },
+            )
+        }
+        val repo = priceAlertRepository
+        if (repo != null) {
+            viewModelScope.launch {
+                repo.setAlertEnabled(rule.id, enabled).onFailure { err ->
+                    _uiState.update {
+                        it.copy(actionErrorMessage = err.localizedMessage ?: "تعذّر تحديث حالة التنبيه.")
+                    }
+                }
+            }
+        }
+        if (enabled) {
+            evaluateMultiMetalPriceAlerts()
+        }
+    }
+
+    fun rearmPriceAlertRule(rule: PriceAlertRule) {
+        val nowMs = System.currentTimeMillis()
+        _uiState.update { state ->
+            state.copy(
+                priceAlerts = state.priceAlerts.map { existing ->
+                    if (existing.id == rule.id) {
+                        existing.copy(wasTriggered = false, updatedAtMs = nowMs)
+                    } else {
+                        existing
+                    }
+                },
+                actionErrorMessage = null,
+                actionBannerMessage = "تمت إعادة تسليح تنبيه ${rule.metal.arabicName} لمراقبة التغير القادم.",
+            )
+        }
+        val repo = priceAlertRepository
+        if (repo != null) {
+            viewModelScope.launch {
+                repo.markAlertTriggeredState(rule.id, wasTriggered = false).onFailure { err ->
+                    _uiState.update {
+                        it.copy(actionErrorMessage = err.localizedMessage ?: "تعذّر إعادة تسليح التنبيه.")
+                    }
+                }
+            }
+        }
+    }
+
+    fun deletePriceAlertRule(ruleId: String) {
+        _uiState.update { state ->
+            state.copy(
+                priceAlerts = state.priceAlerts.filterNot { it.id == ruleId },
+                actionErrorMessage = null,
+                actionBannerMessage = "تم حذف تنبيه السعر.",
+            )
+        }
+        val repo = priceAlertRepository
+        if (repo != null) {
+            viewModelScope.launch {
+                repo.deleteAlertRule(ruleId).onFailure { err ->
+                    _uiState.update {
+                        it.copy(actionErrorMessage = err.localizedMessage ?: "تعذّر حذف التنبيه.")
+                    }
+                }
+            }
+        }
+    }
+
+    fun checkPreciousMetalAlertsNow() {
+        _uiState.update { it.copy(lastMonitorTickAtMs = System.currentTimeMillis()) }
+        evaluateMultiMetalPriceAlerts()
+        refreshGlobalGoldPrices()
+    }
+
+    fun evaluateMultiMetalPriceAlerts(overridePrices: Map<PreciousMetal, Double> = emptyMap()) {
+        val state = _uiState.value
+        if (state.priceAlerts.isEmpty()) return
+
+        val nowMs = System.currentTimeMillis()
+        val triggeredPairs = mutableListOf<Pair<PriceAlertRule, Double>>()
+        val rearmedIds = mutableListOf<String>()
+        var changed = false
+
+        val updatedRules = state.priceAlerts.map { rule ->
+            val currentPrice = overridePrices[rule.metal] ?: state.metalPrice(rule.metal)
+            if (PriceAlertEvaluator.shouldTrigger(rule, currentPrice)) {
+                changed = true
+                val firedRule = rule.copy(
+                    wasTriggered = true,
+                    lastTriggeredPriceEgp = currentPrice,
+                    lastTriggeredAtMs = nowMs,
+                    updatedAtMs = nowMs,
+                )
+                triggeredPairs.add(firedRule to currentPrice)
+                firedRule
+            } else if (PriceAlertEvaluator.shouldRearm(rule, currentPrice)) {
+                changed = true
+                rearmedIds.add(rule.id)
+                rule.copy(
+                    wasTriggered = false,
+                    updatedAtMs = nowMs,
+                )
+            } else {
+                rule
+            }
+        }
+
+        if (!changed) return
+
+        val newLogs = triggeredPairs.mapIndexed { idx, (firedRule, price) ->
+            TriggeredPriceAlertLog(
+                id = "log_${nowMs}_${firedRule.id}_$idx",
+                alertId = firedRule.id,
+                metal = firedRule.metal,
+                intent = firedRule.intent,
+                targetPriceEgp = firedRule.targetPriceEgp,
+                triggeredPriceEgp = price,
+                triggeredAtMs = nowMs,
+            )
+        }
+
+        val latestTriggeredBanner = triggeredPairs.firstOrNull()?.let { (firedRule, price) ->
+            val verb = if (firedRule.intent == AlertTradeIntent.BUY_TARGET) "فرصة شراء" else "هدف البيع تحقق"
+            "$verb: ${firedRule.metal.arabicName} الآن ${formatAlertPriceEgp(price)} ${firedRule.metal.unitLabel} (الهدف ${formatAlertPriceEgp(firedRule.targetPriceEgp)})"
+        }
+
+        _uiState.update { current ->
+            current.copy(
+                priceAlerts = updatedRules,
+                triggeredAlertHistory = (newLogs + current.triggeredAlertHistory).take(30),
+                actionBannerMessage = latestTriggeredBanner ?: current.actionBannerMessage,
+            )
+        }
+
+        triggeredPairs.forEach { (firedRule, price) ->
+            onMultiMetalAlertTriggered?.invoke(firedRule, price)
+        }
+
+        val repo = priceAlertRepository
+        if (repo != null) {
+            viewModelScope.launch {
+                triggeredPairs.forEach { (firedRule, price) ->
+                    repo.markAlertTriggeredState(
+                        alertId = firedRule.id,
+                        wasTriggered = true,
+                        triggeredPriceEgp = price,
+                        triggeredAtMs = nowMs,
+                    )
+                }
+                rearmedIds.forEach { id ->
+                    repo.markAlertTriggeredState(
+                        alertId = id,
+                        wasTriggered = false,
+                    )
+                }
+            }
         }
     }
 
@@ -2040,14 +2459,37 @@ class KingGoldViewModel(
                         fetchedAtLabel = timeStr,
                         fxRatesPerUsd = q.fxRatesPerUsd,
                     )
+                    val goldQuotes = GlobalGoldPriceService.buildGoldQuotesFromKaratPrices(
+                        prices = updatedPrices,
+                        usdPerOunceGold = q.usdPerTroyOunce,
+                        usdToEgpRate = q.usdToEgpRate,
+                        isLive = true,
+                        updatedAtIso = q.updatedAtIso,
+                    )
                     _uiState.update {
                         it.copy(
                             prices = updatedPrices,
                             goldFeedStatus = liveStatus,
+                            preciousMetalQuotes = it.preciousMetalQuotes + goldQuotes,
+                            lastMonitorTickAtMs = System.currentTimeMillis(),
                         )
                     }
                     onPricesSynced?.invoke(updatedPrices, liveStatus)
                     evaluateAndNotifyPriceAlert()
+                    evaluateMultiMetalPriceAlerts()
+
+                    when (val metalsRes = GlobalGoldPriceService.fetchLivePreciousMetalsPrices(existingGoldQuote = q)) {
+                        is PreciousMetalsFeedResult.Success -> {
+                            _uiState.update { state ->
+                                state.copy(
+                                    preciousMetalQuotes = state.preciousMetalQuotes + metalsRes.snapshot.metalQuotes,
+                                    lastMonitorTickAtMs = System.currentTimeMillis(),
+                                )
+                            }
+                            evaluateMultiMetalPriceAlerts()
+                        }
+                        is PreciousMetalsFeedResult.Error -> Unit
+                    }
                 }
                 is GlobalGoldFeedResult.Error -> {
                     _uiState.update {
@@ -2102,9 +2544,403 @@ class KingGoldViewModel(
         }
     }
 
+    fun prepareSupportDraft(
+        orderId: String? = null,
+        category: SupportCategory = SupportCategory.ORDERS_ESCROW,
+        subject: String = "",
+    ) {
+        _uiState.update {
+            it.copy(
+                supportDraftOrderId = orderId?.trim()?.takeIf { ref -> ref.isNotBlank() },
+                supportDraftCategory = category,
+                supportDraftSubject = subject,
+            )
+        }
+    }
+
+    fun clearSupportDraft() {
+        _uiState.update {
+            it.copy(
+                supportDraftOrderId = null,
+                supportDraftCategory = SupportCategory.ORDERS_ESCROW,
+                supportDraftSubject = "",
+            )
+        }
+    }
+
+    fun selectSupportTicket(ticket: SupportTicket?) {
+        ticketMessagesJob?.cancel()
+        if (ticket == null) {
+            _uiState.update {
+                it.copy(
+                    selectedSupportTicketId = null,
+                    selectedTicketMessages = emptyList(),
+                )
+            }
+            return
+        }
+        val repo = supportRepository
+        if (repo == null) {
+            _uiState.update {
+                it.copy(
+                    selectedSupportTicketId = ticket.id,
+                    selectedTicketMessages = localSupportMessages[ticket.id].orEmpty().toList(),
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                selectedSupportTicketId = ticket.id,
+                selectedTicketMessages = emptyList(),
+            )
+        }
+        ticketMessagesJob = viewModelScope.launch {
+            repo.observeTicketMessages(ticket.id, ticket.userId)
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    val root = fsErr ?: error
+                    Log.w(TAG, "تعذّر مزامنة رسائل التذكرة", root)
+                    _uiState.update {
+                        it.copy(actionErrorMessage = root.localizedMessage ?: "تعذّر تحميل محادثة التذكرة")
+                    }
+                }
+                .collect { msgs ->
+                    _uiState.update { it.copy(selectedTicketMessages = msgs) }
+                }
+        }
+    }
+
+    fun createSupportTicket(
+        category: SupportCategory,
+        priority: SupportPriority,
+        subject: String,
+        description: String,
+        relatedOrderId: String? = null,
+        onSuccess: (SupportTicket) -> Unit = {},
+    ) {
+        val cleanSubject = subject.trim()
+        val cleanDescription = description.trim()
+        val cleanOrderRef = relatedOrderId?.trim()?.takeIf { it.isNotBlank() }
+        SupportTicketValidator.validateNewTicket(
+            subject = cleanSubject,
+            description = cleanDescription,
+            relatedOrderId = cleanOrderRef,
+        )?.let { msg ->
+            _uiState.update { it.copy(actionErrorMessage = msg, actionBannerMessage = null) }
+            return
+        }
+
+        val state = _uiState.value
+        val repo = supportRepository
+        if (repo == null) {
+            val now = System.currentTimeMillis()
+            val uid = currentUserId ?: state.userId.ifBlank { "local_user" }
+            val ticketId = "sup_$now"
+            val ticketRef = SupportTicketValidator.generateTicketRef(now)
+            val ticket = SupportTicket(
+                id = ticketId,
+                userId = uid,
+                userEmail = state.userEmail,
+                userName = state.userName,
+                ticketRef = ticketRef,
+                category = category,
+                priority = priority,
+                subject = cleanSubject,
+                description = cleanDescription,
+                relatedOrderId = cleanOrderRef,
+                status = SupportTicketStatus.OPEN,
+                lastMessagePreview = SupportTicketValidator.buildPreview(cleanDescription),
+                lastSenderRole = SupportSenderRole.CUSTOMER,
+                messageCount = 1,
+                createdAtMs = now,
+                updatedAtMs = now,
+            )
+            val initialMsg = SupportMessage(
+                id = "msg_${now}_1",
+                ticketId = ticketId,
+                ticketUserId = uid,
+                senderUid = uid,
+                senderName = state.userName,
+                senderRole = SupportSenderRole.CUSTOMER,
+                body = cleanDescription,
+                createdAtMs = now,
+            )
+            localSupportMessages[ticketId] = mutableListOf(initialMsg)
+            _uiState.update { current ->
+                current.copy(
+                    supportTickets = listOf(ticket) + current.supportTickets,
+                    allSupportTicketsAdmin = if (current.isAdmin) listOf(ticket) + current.allSupportTicketsAdmin else current.allSupportTicketsAdmin,
+                    selectedSupportTicketId = ticketId,
+                    selectedTicketMessages = listOf(initialMsg),
+                    supportDraftOrderId = null,
+                    supportDraftSubject = "",
+                    actionErrorMessage = null,
+                    actionBannerMessage = "تم إنشاء التذكرة $ticketRef وإرسالها لفريق خدمة العملاء.",
+                )
+            }
+            onSuccess(ticket)
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isActionBusy = true, actionErrorMessage = null, actionBannerMessage = null) }
+            repo.createTicket(
+                category = category,
+                priority = priority,
+                subject = cleanSubject,
+                description = cleanDescription,
+                relatedOrderId = cleanOrderRef,
+                senderName = state.userName,
+                senderEmail = state.userEmail,
+            ).onSuccess { created ->
+                _uiState.update {
+                    it.copy(
+                        isActionBusy = false,
+                        supportDraftOrderId = null,
+                        supportDraftSubject = "",
+                        actionBannerMessage = "تم فتح التذكرة ${created.ticketRef} وإرسالها لفريق خدمة العملاء.",
+                    )
+                }
+                selectSupportTicket(created)
+                onSuccess(created)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isActionBusy = false,
+                        actionErrorMessage = err.localizedMessage ?: "تعذّر إرسال التذكرة حالياً.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun sendSupportReply(
+        ticket: SupportTicket,
+        body: String,
+        onSuccess: () -> Unit = {},
+    ) {
+        val cleanBody = body.trim()
+        SupportTicketValidator.validateReply(cleanBody)?.let { msg ->
+            _uiState.update { it.copy(actionErrorMessage = msg, actionBannerMessage = null) }
+            return
+        }
+        if (ticket.status == SupportTicketStatus.CLOSED) {
+            _uiState.update {
+                it.copy(actionErrorMessage = "التذكرة مغلقة. أعد فتحها أولاً لإرسال رد جديد.")
+            }
+            return
+        }
+        val state = _uiState.value
+        val repo = supportRepository
+        if (repo == null) {
+            val now = System.currentTimeMillis()
+            val uid = currentUserId ?: state.userId.ifBlank { "local_user" }
+            val nextStatus = if (ticket.status == SupportTicketStatus.OPEN) {
+                SupportTicketStatus.OPEN
+            } else {
+                SupportTicketStatus.IN_PROGRESS
+            }
+            val msg = SupportMessage(
+                id = "msg_${now}_${ticket.messageCount + 1}",
+                ticketId = ticket.id,
+                ticketUserId = ticket.userId,
+                senderUid = uid,
+                senderName = state.userName,
+                senderRole = SupportSenderRole.CUSTOMER,
+                body = cleanBody,
+                createdAtMs = now,
+            )
+            val list = localSupportMessages.getOrPut(ticket.id) { mutableListOf() }
+            list.add(msg)
+            val updatedTicket = ticket.copy(
+                status = nextStatus,
+                lastMessagePreview = SupportTicketValidator.buildPreview(cleanBody),
+                lastSenderRole = SupportSenderRole.CUSTOMER,
+                messageCount = ticket.messageCount + 1,
+                updatedAtMs = now,
+            )
+            _uiState.update { current ->
+                current.copy(
+                    supportTickets = current.supportTickets.map { if (it.id == ticket.id) updatedTicket else it },
+                    allSupportTicketsAdmin = current.allSupportTicketsAdmin.map { if (it.id == ticket.id) updatedTicket else it },
+                    selectedTicketMessages = if (current.selectedSupportTicketId == ticket.id) list.toList() else current.selectedTicketMessages,
+                    actionErrorMessage = null,
+                    actionBannerMessage = "تم إرسال ردك بنجاح.",
+                )
+            }
+            onSuccess()
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isActionBusy = true, actionErrorMessage = null) }
+            repo.sendCustomerReply(
+                ticket = ticket,
+                body = cleanBody,
+                senderName = state.userName,
+            ).onSuccess {
+                _uiState.update {
+                    it.copy(isActionBusy = false, actionBannerMessage = "تم إرسال ردك لفريق خدمة العملاء.")
+                }
+                onSuccess()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isActionBusy = false,
+                        actionErrorMessage = err.localizedMessage ?: "تعذّر إرسال الرد.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeOrReopenSupportTicket(
+        ticket: SupportTicket,
+        reopen: Boolean,
+    ) {
+        val nextStatus = if (reopen) SupportTicketStatus.OPEN else SupportTicketStatus.CLOSED
+        val repo = supportRepository
+        if (repo == null) {
+            val now = System.currentTimeMillis()
+            val updated = ticket.copy(status = nextStatus, updatedAtMs = now)
+            _uiState.update { current ->
+                current.copy(
+                    supportTickets = current.supportTickets.map { if (it.id == ticket.id) updated else it },
+                    allSupportTicketsAdmin = current.allSupportTicketsAdmin.map { if (it.id == ticket.id) updated else it },
+                    actionErrorMessage = null,
+                    actionBannerMessage = if (reopen) {
+                        "تمت إعادة فتح التذكرة ${ticket.ticketRef}."
+                    } else {
+                        "تم إغلاق التذكرة ${ticket.ticketRef}."
+                    },
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isActionBusy = true, actionErrorMessage = null) }
+            repo.updateTicketStatusByCustomer(ticket.id, nextStatus)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isActionBusy = false,
+                            actionBannerMessage = if (reopen) {
+                                "تمت إعادة فتح التذكرة ${ticket.ticketRef}."
+                            } else {
+                                "تم إغلاق التذكرة ${ticket.ticketRef}."
+                            },
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isActionBusy = false,
+                            actionErrorMessage = err.localizedMessage ?: "تعذّر تحديث حالة التذكرة.",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun adminRespondSupportTicket(
+        ticket: SupportTicket,
+        replyBody: String,
+        nextStatus: SupportTicketStatus,
+        resolutionNote: String,
+        onSuccess: () -> Unit = {},
+    ) {
+        if (!_uiState.value.isAdmin) {
+            _uiState.update { it.copy(actionErrorMessage = "هذا الإجراء متاح لفريق خدمة العملاء والإدارة فقط.") }
+            return
+        }
+        val cleanReply = replyBody.trim().takeIf { it.isNotBlank() }
+        if (cleanReply != null) {
+            SupportTicketValidator.validateReply(cleanReply)?.let { msg ->
+                _uiState.update { it.copy(actionErrorMessage = msg) }
+                return
+            }
+        }
+        val cleanNote = resolutionNote.trim().takeIf { it.isNotBlank() }
+            ?.take(SupportTicketValidator.MAX_RESOLUTION_NOTE_LEN)
+        val repo = supportRepository
+        if (repo == null) {
+            val now = System.currentTimeMillis()
+            val adminUid = currentUserId ?: "admin_local"
+            val list = localSupportMessages.getOrPut(ticket.id) { mutableListOf() }
+            if (cleanReply != null) {
+                list.add(
+                    SupportMessage(
+                        id = "msg_${now}_${ticket.messageCount + 1}",
+                        ticketId = ticket.id,
+                        ticketUserId = ticket.userId,
+                        senderUid = adminUid,
+                        senderName = "خدمة عملاء King Gold",
+                        senderRole = SupportSenderRole.AGENT,
+                        body = cleanReply,
+                        createdAtMs = now,
+                    ),
+                )
+            }
+            val updated = ticket.copy(
+                status = nextStatus,
+                assignedAdminUid = adminUid,
+                resolutionNote = cleanNote ?: ticket.resolutionNote,
+                lastMessagePreview = cleanReply?.let { SupportTicketValidator.buildPreview(it) } ?: ticket.lastMessagePreview,
+                lastSenderRole = if (cleanReply != null) SupportSenderRole.AGENT else ticket.lastSenderRole,
+                messageCount = if (cleanReply != null) ticket.messageCount + 1 else ticket.messageCount,
+                updatedAtMs = now,
+            )
+            _uiState.update { current ->
+                current.copy(
+                    supportTickets = current.supportTickets.map { if (it.id == ticket.id) updated else it },
+                    allSupportTicketsAdmin = current.allSupportTicketsAdmin.map { if (it.id == ticket.id) updated else it },
+                    selectedTicketMessages = if (current.selectedSupportTicketId == ticket.id) list.toList() else current.selectedTicketMessages,
+                    actionErrorMessage = null,
+                    actionBannerMessage = "تم تحديث التذكرة ${ticket.ticketRef} بنجاح.",
+                )
+            }
+            onSuccess()
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isActionBusy = true, actionErrorMessage = null) }
+            repo.adminRespondAndOrUpdateTicket(
+                ticket = ticket,
+                replyBody = cleanReply,
+                nextStatus = nextStatus,
+                resolutionNote = cleanNote,
+            ).onSuccess {
+                _uiState.update {
+                    it.copy(isActionBusy = false, actionBannerMessage = "تم حفظ رد خدمة العملاء وتحديث التذكرة.")
+                }
+                onSuccess()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isActionBusy = false,
+                        actionErrorMessage = err.localizedMessage ?: "تعذّر تحديث التذكرة.",
+                    )
+                }
+            }
+        }
+    }
+
     companion object {
         private const val TAG = "KingGoldVM"
+        private const val REALTIME_MONITOR_INTERVAL_MS = 45_000L
         const val ADMIN_EMAIL = "esmailtarek228@gmail.com"
+
+        private fun formatAlertPriceEgp(value: Double): String {
+            val decimals = if (value < 500.0) 2 else 0
+            return String.format(Locale.US, "%,.${decimals}f", value)
+        }
     }
 }
 

@@ -157,13 +157,20 @@ fun KingGoldNavHost(
                 .distinctUntilChanged()
         }.collectAsStateWithLifecycle(initialValue = listOf("true", "24", "false", "6000"))
 
-        LaunchedEffect(alertConfig) {
+        val multiMetalAlerts by remember(viewModel) {
+            viewModel.uiState
+                .map { it.priceAlerts }
+                .distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+        LaunchedEffect(alertConfig, multiMetalAlerts) {
             FcmRegistrationManager.syncFcmAlertSubscription(
                 context = context,
                 enabled = alertConfig[0].toBoolean(),
                 alertKarat = alertConfig[1].toIntOrNull() ?: 24,
                 alertAbove = alertConfig[2].toBoolean(),
                 alertTarget = alertConfig[3],
+                multiMetalRules = multiMetalAlerts,
                 onTokenSynced = viewModel::updateFcmTokenState,
             )
         }

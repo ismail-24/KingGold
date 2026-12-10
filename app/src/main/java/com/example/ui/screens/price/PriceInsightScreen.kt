@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -57,6 +58,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,10 +71,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.AlertTradeIntent
+import com.example.model.PreciousMetal
+import com.example.model.PriceAlertRule
 import com.example.notifications.FcmRegistrationManager
 import com.example.notifications.GoldPriceNotificationHelper
 import com.example.ui.components.DailyGoldPriceTrendChartCard
 import com.example.ui.components.LivePriceTicker
+import com.example.ui.components.PreciousMetalsBoardCard
+import com.example.ui.components.TargetBuySellAlertsSection
 import com.example.ui.components.formatCurrency
 import com.example.ui.state.KingGoldUiState
 import com.example.ui.theme.AppColors
@@ -92,6 +99,18 @@ fun PriceInsightScreen(
     onOpenCalculator: (() -> Unit)? = null,
     onOpenMarketNews: (() -> Unit)? = null,
     onBack: () -> Unit,
+    onCreateMultiAlert: (
+        metal: PreciousMetal,
+        intent: AlertTradeIntent,
+        targetPriceText: String,
+        repeatAfterRearm: Boolean,
+        note: String,
+        onSuccess: () -> Unit,
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onToggleMultiAlert: (rule: PriceAlertRule, enabled: Boolean) -> Unit = { _, _ -> },
+    onRearmMultiAlert: (rule: PriceAlertRule) -> Unit = {},
+    onDeleteMultiAlert: (ruleId: String) -> Unit = {},
+    onCheckAlertsNow: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var alertEnabled by remember(uiState.priceAlertEnabled) { mutableStateOf(uiState.priceAlertEnabled) }
@@ -99,9 +118,11 @@ fun PriceInsightScreen(
     var alertKarat by remember(uiState.priceAlertKarat) { mutableIntStateOf(uiState.priceAlertKarat) }
     var targetText by remember(uiState.priceAlertTarget) { mutableStateOf(uiState.priceAlertTarget) }
     var targetError by remember { mutableStateOf<String?>(null) }
+    var selectedAlertMetal by rememberSaveable { mutableStateOf(PreciousMetal.GOLD_24K) }
     var hasNotificationPermission by remember {
         mutableStateOf(GoldPriceNotificationHelper.hasNotificationPermission(context))
     }
+    val listState = rememberLazyListState()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -136,7 +157,7 @@ fun PriceInsightScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "أسعار الذهب",
+                        text = "أسعار الذهب والمعادن",
                         style = AppText.display.copy(fontSize = 20.sp),
                     )
                 },
@@ -162,6 +183,7 @@ fun PriceInsightScreen(
             contentAlignment = Alignment.TopCenter,
         ) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .widthIn(max = 640.dp)
                     .fillMaxSize(),
@@ -173,6 +195,23 @@ fun PriceInsightScreen(
                         prices = uiState.prices,
                         feedStatus = uiState.goldFeedStatus,
                         onRefresh = onRefreshPrices,
+                    )
+                }
+
+                item {
+                    PreciousMetalsBoardCard(
+                        quotes = uiState.preciousMetalQuotes,
+                        goldFeedStatus = uiState.goldFeedStatus,
+                        isMonitoringActive = uiState.isRealTimeMonitoringActive,
+                        lastMonitorTickAtMs = uiState.lastMonitorTickAtMs,
+                        onRefresh = onRefreshPrices,
+                        onQuickSelectMetal = { metal ->
+                            selectedAlertMetal = metal
+                            scope.launch {
+                                listState.animateScrollToItem(4)
+                                snackbarHostState.showSnackbar("تم اختيار ${metal.arabicName} — أدخل هدف الشراء أو البيع")
+                            }
+                        },
                     )
                 }
 
@@ -310,6 +349,57 @@ fun PriceInsightScreen(
                         isSyncedFromFirestore = uiState.isDailyPricesFromFirestore,
                         onRecordTodayPrices = onRecordTodayPrices,
                         isRecordingBusy = uiState.isActionBusy,
+                    )
+                }
+
+                item {
+                    TargetBuySellAlertsSection(
+                        uiState = uiState,
+                        selectedMetal = selectedAlertMetal,
+                        onSelectMetal = { selectedAlertMetal = it },
+                        hasNotificationPermission = hasNotificationPermission,
+                        onRequestNotificationPermission = { requestNotificationPermissionIfNeeded() },
+                        onCreateAlert = { metal, intent, target, repeatAfterRearm, note, onSuccess ->
+                            onCreateMultiAlert(metal, intent, target, repeatAfterRearm, note) {
+                                onSuccess()
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        "تم حفظ تنبيه ${intent.arabicLabel} لـ ${metal.arabicName} عند $target ج.م",
+                                    )
+                                }
+                            }
+                        },
+                        onToggleAlert = onToggleMultiAlert,
+                        onRearmAlert = onRearmMultiAlert,
+                        onDeleteAlert = onDeleteMultiAlert,
+                        onCheckNow = {
+                            onCheckAlertsNow()
+                            scope.launch {
+                                snackbarHostState.showSnackbar("جاري فحص أسعار الذهب والمعادن اللحظية...")
+                            }
+                        },
+                        onTestAlertNotification = { rule ->
+                            if (!hasNotificationPermission) {
+                                requestNotificationPermissionIfNeeded()
+                            } else {
+                                val priceForTest = uiState.metalPrice(rule.metal).takeIf { it > 0.0 }
+                                    ?: rule.targetPriceEgp
+                                val posted = GoldPriceNotificationHelper.showPreciousMetalTargetAlert(
+                                    context = context,
+                                    rule = rule,
+                                    currentPriceEgp = priceForTest,
+                                )
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        if (posted) {
+                                            "تم إرسال إشعار تجريبي لتنبيه ${rule.metal.arabicName}"
+                                        } else {
+                                            "تعذر عرض الإشعار — تأكد من إذن الإشعارات"
+                                        },
+                                    )
+                                }
+                            }
+                        },
                     )
                 }
 

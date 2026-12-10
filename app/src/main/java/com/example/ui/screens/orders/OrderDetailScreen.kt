@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -73,6 +74,7 @@ fun OrderDetailScreen(
     onBack: () -> Unit,
     onStartVerifyPickup: () -> Unit,
     onReportIssue: () -> Unit,
+    onContactSupport: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -340,6 +342,33 @@ fun OrderDetailScreen(
                                     ),
                                 )
                             }
+                        }
+                    }
+                }
+                if (onContactSupport != null) {
+                    item {
+                        OutlinedButton(
+                            onClick = onContactSupport,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("order_contact_support_button"),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SupportAgent,
+                                contentDescription = "خدمة العملاء",
+                                tint = AppColors.Brass,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "تواصل مع خدمة العملاء بخصوص الطلب",
+                                style = AppText.body.copy(
+                                    color = AppColors.Ink,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                            )
                         }
                     }
                 }

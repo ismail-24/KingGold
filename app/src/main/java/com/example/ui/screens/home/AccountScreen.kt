@@ -277,10 +277,15 @@ fun AccountScreen(
             }
 
             item {
+                val supportSubtitle = if (uiState.openSupportTicketCount > 0) {
+                    "لديك ${uiState.openSupportTicketCount} تذكرة نشطة · التذاكر والمساعدة"
+                } else {
+                    "فتح تذكرة دعم، متابعة الردود، والأسئلة الشائعة"
+                }
                 AccountMenuTile(
                     icon = Icons.Outlined.SupportAgent,
-                    title = "مركز الدعم والمساعدة",
-                    subtitle = "الأسئلة الشائعة ومستشار الملك الذكي",
+                    title = "خدمة العملاء والدعم الفني",
+                    subtitle = supportSubtitle,
                     onClick = onOpenSupport,
                     modifier = Modifier.testTag("account_support_tile"),
                 )
@@ -339,15 +344,21 @@ fun AccountScreen(
             }
 
             item {
+                val activeCount = uiState.activePriceAlertCount
+                val alertSubtitle = buildString {
+                    if (activeCount > 0) {
+                        append("$activeCount تنبيه نشط للشراء والبيع (ذهب ومعادن)")
+                    } else if (uiState.priceAlertEnabled) {
+                        val dir = if (uiState.priceAlertAbove) "أعلى من" else "أقل من"
+                        append("عيار ${uiState.priceAlertKarat} · $dir ${uiState.priceAlertTarget} ج.م")
+                    } else {
+                        append("تنبيهات الشراء والبيع للذهب والفضة والبلاتين والبلاديوم")
+                    }
+                }
                 AccountMenuTile(
                     icon = Icons.Outlined.NotificationsNone,
-                    title = "تنبيهات الأسعار (FCM)",
-                    subtitle = if (uiState.priceAlertEnabled) {
-                        val dir = if (uiState.priceAlertAbove) "أعلى من" else "أقل من"
-                        "عيار ${uiState.priceAlertKarat} · $dir ${uiState.priceAlertTarget} ج.م"
-                    } else {
-                        "نبّهني عند هبوط عيار 24 عن حد معيّن"
-                    },
+                    title = "تنبيهات الأسعار الفورية (الذهب والمعادن)",
+                    subtitle = alertSubtitle,
                     onClick = onOpenPriceAlerts,
                     modifier = Modifier.testTag("account_alerts_tile"),
                 )

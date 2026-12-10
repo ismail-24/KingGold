@@ -65,6 +65,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.InvestmentCategory
 import com.example.model.InvestmentHubTab
+import com.example.model.OrderInputMode
 import com.example.model.OrderSide
 import com.example.ui.state.AiInvestmentAdvisorViewModel
 import com.example.ui.state.BiometricSecurityViewModel
@@ -75,9 +76,16 @@ import com.example.ui.theme.KingGoldTheme
 
 private sealed interface InvestSubRoute {
     data object TabRoot : InvestSubRoute
+    data object PortfolioRebalance : InvestSubRoute
     data class CategoryDetail(val category: InvestmentCategory) : InvestSubRoute
     data class AssetDetail(val assetId: String) : InvestSubRoute
-    data class TradeTicket(val assetId: String, val side: OrderSide) : InvestSubRoute
+    data class TradeTicket(
+        val assetId: String,
+        val side: OrderSide,
+        val initialInputMode: OrderInputMode = OrderInputMode.QUANTITY,
+        val initialRawInput: String = "5",
+        val returnToRebalance: Boolean = false,
+    ) : InvestSubRoute
 }
 
 @Composable
@@ -112,9 +120,16 @@ fun InvestmentHubShell(
 
     BackHandler(enabled = subRoute !is InvestSubRoute.TabRoot || uiState.activeTab != InvestmentHubTab.OVERVIEW) {
         when (val current = subRoute) {
-            is InvestSubRoute.TradeTicket -> subRoute = InvestSubRoute.AssetDetail(current.assetId)
+            is InvestSubRoute.TradeTicket -> {
+                subRoute = if (current.returnToRebalance) {
+                    InvestSubRoute.PortfolioRebalance
+                } else {
+                    InvestSubRoute.AssetDetail(current.assetId)
+                }
+            }
             is InvestSubRoute.AssetDetail -> subRoute = InvestSubRoute.TabRoot
             is InvestSubRoute.CategoryDetail -> subRoute = InvestSubRoute.TabRoot
+            InvestSubRoute.PortfolioRebalance -> subRoute = InvestSubRoute.TabRoot
             InvestSubRoute.TabRoot -> {
                 if (uiState.activeTab != InvestmentHubTab.OVERVIEW) {
                     investmentViewModel.selectTab(InvestmentHubTab.OVERVIEW)
@@ -160,6 +175,54 @@ fun InvestmentHubShell(
                         )
                     }
                 }
+                InvestSubRoute.PortfolioRebalance -> {
+                    PortfolioRebalanceScreen(
+                        uiState = uiState,
+                        biometricSettings = biometricState?.settings,
+                        onVerifyHighValueRebalance = if (biometricSecurityViewModel != null) {
+                            { totalVolumeEgp, useCredMgr ->
+                                biometricSecurityViewModel.verifyHighValueTrade(
+                                    context = context,
+                                    symbol = "REBALANCE",
+                                    actionLabelAr = "إعادة توازن المحفظة",
+                                    actionLabelEn = "Portfolio Rebalance",
+                                    formattedTotalAr = formatEgp(totalVolumeEgp, isArabic = true),
+                                    formattedTotalEn = formatEgp(totalVolumeEgp, isArabic = false),
+                                    useCredentialManager = useCredMgr,
+                                    isArabic = uiState.isArabic,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onBack = {
+                            investmentViewModel.clearLastRebalanceSummary()
+                            subRoute = InvestSubRoute.TabRoot
+                        },
+                        onUpdateTargetPct = investmentViewModel::updateTargetAllocation,
+                        onAddAssetToTarget = { assetId -> investmentViewModel.addAssetToRebalanceTargets(assetId) },
+                        onRemoveAssetFromTarget = investmentViewModel::removeAssetFromRebalanceTargets,
+                        onApplyPreset = investmentViewModel::applyRebalancePreset,
+                        onNormalizeTargets = investmentViewModel::normalizeRebalanceTargets,
+                        onToggleIncludeCash = investmentViewModel::setRebalanceIncludeCash,
+                        onSaveTargets = investmentViewModel::saveTargetAllocations,
+                        onOpenSingleTrade = { asset, side, inputMode, rawVal ->
+                            subRoute = InvestSubRoute.TradeTicket(
+                                assetId = asset.id,
+                                side = side,
+                                initialInputMode = inputMode,
+                                initialRawInput = rawVal,
+                                returnToRebalance = true,
+                            )
+                        },
+                        onExecuteAllRebalance = investmentViewModel::executeRebalancePlan,
+                        onOpenOrderHistory = {
+                            investmentViewModel.clearLastRebalanceSummary()
+                            subRoute = InvestSubRoute.TabRoot
+                            investmentViewModel.selectTab(InvestmentHubTab.TRANSACTIONS)
+                        },
+                    )
+                }
                 is InvestSubRoute.TradeTicket -> {
                     val asset = uiState.assetById(route.assetId)
                     if (asset == null) {
@@ -168,6 +231,8 @@ fun InvestmentHubShell(
                         TradeTicketScreen(
                             asset = asset,
                             initialSide = route.side,
+                            initialInputMode = route.initialInputMode,
+                            initialRawInput = route.initialRawInput,
                             availableCashEgp = uiState.portfolioSummary.availableCashEgp,
                             holdingSnapshot = uiState.holdingFor(asset.id),
                             biometricSettings = biometricState?.settings,
@@ -187,7 +252,13 @@ fun InvestmentHubShell(
                             } else {
                                 null
                             },
-                            onBack = { subRoute = InvestSubRoute.AssetDetail(asset.id) },
+                            onBack = {
+                                subRoute = if (route.returnToRebalance) {
+                                    InvestSubRoute.PortfolioRebalance
+                                } else {
+                                    InvestSubRoute.AssetDetail(asset.id)
+                                }
+                            },
                             onSubmitOrder = { side, inputMode, execMode, value ->
                                 investmentViewModel.submitPaperOrder(
                                     asset = asset,
@@ -240,6 +311,10 @@ fun InvestmentHubShell(
                                     onOpenAsset = { asset -> subRoute = InvestSubRoute.AssetDetail(asset.id) },
                                     onTradeAsset = { asset, side -> subRoute = InvestSubRoute.TradeTicket(asset.id, side) },
                                     onExploreMarkets = { investmentViewModel.selectTab(InvestmentHubTab.MARKETS) },
+                                    onOpenRebalance = {
+                                        investmentViewModel.clearLastRebalanceSummary()
+                                        subRoute = InvestSubRoute.PortfolioRebalance
+                                    },
                                 )
                                 InvestmentHubTab.WATCHLIST -> InvestmentWatchlistScreen(
                                     uiState = uiState,

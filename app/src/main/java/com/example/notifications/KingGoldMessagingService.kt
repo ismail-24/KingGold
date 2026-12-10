@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.example.R
 import com.example.data.remote.FirestoreKingGoldRepository
+import com.example.model.AlertTradeIntent
+import com.example.model.PreciousMetal
 import com.example.widget.GoldPriceAppWidgetProvider
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -29,6 +31,11 @@ data class FcmIncomingPriceEvent(
     val triggeredAbove: Boolean? = null,
     val alertTitle: String? = null,
     val alertBody: String? = null,
+    val silverPrice: Double? = null,
+    val platinumPrice: Double? = null,
+    val palladiumPrice: Double? = null,
+    val triggeredMetal: PreciousMetal? = null,
+    val triggeredIntent: AlertTradeIntent? = null,
 )
 
 class KingGoldMessagingService : FirebaseMessagingService() {
@@ -99,6 +106,30 @@ class KingGoldMessagingService : FirebaseMessagingService() {
             val price24k = data["price24k"]?.toDoubleOrNull()
             val price21k = data["price21k"]?.toDoubleOrNull()
             val price18k = data["price18k"]?.toDoubleOrNull()
+            val silverPrice = data["silverPrice"]?.toDoubleOrNull()
+                ?: data["priceXag"]?.toDoubleOrNull()
+            val platinumPrice = data["platinumPrice"]?.toDoubleOrNull()
+                ?: data["priceXpt"]?.toDoubleOrNull()
+            val palladiumPrice = data["palladiumPrice"]?.toDoubleOrNull()
+                ?: data["priceXpd"]?.toDoubleOrNull()
+            val explicitMetal = PreciousMetal.fromNameOrNull(data["metal"])
+            val explicitMetalPrice = data["price"]?.toDoubleOrNull()
+
+            val metalPriceMap = buildMap {
+                price24k?.takeIf { it > 0.0 }?.let { put(PreciousMetal.GOLD_24K, it) }
+                price21k?.takeIf { it > 0.0 }?.let {
+                    put(PreciousMetal.GOLD_21K, it)
+                    put(PreciousMetal.GOLD_POUND, it * 8.0)
+                }
+                price18k?.takeIf { it > 0.0 }?.let { put(PreciousMetal.GOLD_18K, it) }
+                silverPrice?.takeIf { it > 0.0 }?.let { put(PreciousMetal.SILVER, it) }
+                platinumPrice?.takeIf { it > 0.0 }?.let { put(PreciousMetal.PLATINUM, it) }
+                palladiumPrice?.takeIf { it > 0.0 }?.let { put(PreciousMetal.PALLADIUM, it) }
+                if (explicitMetal != null && explicitMetalPrice != null && explicitMetalPrice > 0.0) {
+                    put(explicitMetal, explicitMetalPrice)
+                }
+            }
+
             val changePercent = data["changePercent"]?.toDoubleOrNull()
             val rule = GoldPriceNotificationHelper.loadAlertRuleCache(context)
             val karat = data["karat"]?.toIntOrNull()?.takeIf { it in setOf(18, 21, 24) } ?: rule.karat
@@ -111,6 +142,13 @@ class KingGoldMessagingService : FirebaseMessagingService() {
                 price18K = price18k,
                 changePercent = changePercent,
             )
+
+            val multiOutcome = GoldPriceNotificationHelper.evaluateMultiMetalRulesAndNotify(
+                context = context,
+                pricesByMetal = metalPriceMap,
+                postNotifications = true,
+            )
+            val firstMultiTrigger = multiOutcome.triggeredRules.firstOrNull()
 
             if (type == "price_fluctuation" || (type.isBlank() && changePercent != null)) {
                 val fluctuationShown = GoldPriceNotificationHelper.showPriceFluctuationAlert(
@@ -142,68 +180,107 @@ class KingGoldMessagingService : FirebaseMessagingService() {
                         price18k = price18k,
                         changePercent = changePercent,
                         triggeredKarat = crossing?.karat,
-                        triggeredThreshold = crossing?.thresholdEgp,
+                        triggeredThreshold = crossing?.thresholdEgp ?: firstMultiTrigger?.first?.targetPriceEgp,
                         triggeredAbove = crossing?.isAbove,
                         alertTitle = title,
                         alertBody = body,
+                        silverPrice = silverPrice,
+                        platinumPrice = platinumPrice,
+                        palladiumPrice = palladiumPrice,
+                        triggeredMetal = firstMultiTrigger?.first?.metal,
+                        triggeredIntent = firstMultiTrigger?.first?.intent,
                     ),
                 )
-                return fluctuationShown || crossing != null
+                return fluctuationShown || crossing != null || multiOutcome.triggeredRules.isNotEmpty()
             }
 
             // Real-time background price tick broadcast: notify only when user's configured threshold is crossed
-            if (type in setOf("price_update", "gold_price_tick", "threshold_check")) {
+            if (type in setOf("price_update", "gold_price_tick", "threshold_check", "precious_metals_tick")) {
                 val targetPrice = priceForKaratFromPayload(data, rule.karat)
                 val crossing = GoldPriceNotificationHelper.evaluateAndRecordThresholdCrossing(
                     context = context,
                     currentKaratPrice = targetPrice,
                 )
-                if (crossing == null) {
+                if (crossing == null && firstMultiTrigger == null) {
                     _incomingEvents.tryEmit(
                         FcmIncomingPriceEvent(
                             price24k = price24k,
                             price21k = price21k,
                             price18k = price18k,
                             changePercent = changePercent,
+                            silverPrice = silverPrice,
+                            platinumPrice = platinumPrice,
+                            palladiumPrice = palladiumPrice,
                         ),
                     )
                     return false
                 }
 
-                val posted = GoldPriceNotificationHelper.showGoldPriceThresholdAlert(
-                    context = context,
-                    karat = crossing.karat,
-                    currentPriceEgp = crossing.currentPriceEgp,
-                    thresholdEgp = crossing.thresholdEgp,
-                    isAbove = crossing.isAbove,
-                    customTitle = title,
-                    customBody = body,
-                )
+                val legacyPosted = if (crossing != null) {
+                    GoldPriceNotificationHelper.showGoldPriceThresholdAlert(
+                        context = context,
+                        karat = crossing.karat,
+                        currentPriceEgp = crossing.currentPriceEgp,
+                        thresholdEgp = crossing.thresholdEgp,
+                        isAbove = crossing.isAbove,
+                        customTitle = title,
+                        customBody = body,
+                    )
+                } else {
+                    false
+                }
+
                 _incomingEvents.tryEmit(
                     FcmIncomingPriceEvent(
                         price24k = price24k,
                         price21k = price21k,
                         price18k = price18k,
                         changePercent = changePercent,
-                        triggeredKarat = crossing.karat,
-                        triggeredThreshold = crossing.thresholdEgp,
-                        triggeredAbove = crossing.isAbove,
+                        triggeredKarat = crossing?.karat,
+                        triggeredThreshold = crossing?.thresholdEgp ?: firstMultiTrigger?.first?.targetPriceEgp,
+                        triggeredAbove = crossing?.isAbove,
                         alertTitle = title,
                         alertBody = body,
+                        silverPrice = silverPrice,
+                        platinumPrice = platinumPrice,
+                        palladiumPrice = palladiumPrice,
+                        triggeredMetal = firstMultiTrigger?.first?.metal,
+                        triggeredIntent = firstMultiTrigger?.first?.intent,
                     ),
                 )
-                return posted
+                return legacyPosted || multiOutcome.triggeredRules.isNotEmpty()
             }
 
             val explicitDirection = data["direction"]?.trim()?.lowercase()
             val isAbove = when (explicitDirection) {
-                "above", "up", "surge" -> true
-                "below", "down", "drop" -> false
+                "above", "up", "surge", "sell" -> true
+                "below", "down", "drop", "buy" -> false
                 else -> type == "price_surge" || (type != "price_drop" && rule.above)
             }
             val threshold = data["threshold"]?.toDoubleOrNull()
                 ?: rule.thresholdText.toDoubleOrNull()
                 ?: 0.0
+
+            if (firstMultiTrigger != null) {
+                _incomingEvents.tryEmit(
+                    FcmIncomingPriceEvent(
+                        price24k = price24k,
+                        price21k = price21k,
+                        price18k = price18k,
+                        changePercent = changePercent,
+                        triggeredThreshold = firstMultiTrigger.first.targetPriceEgp,
+                        alertTitle = title,
+                        alertBody = body,
+                        silverPrice = silverPrice,
+                        platinumPrice = platinumPrice,
+                        palladiumPrice = palladiumPrice,
+                        triggeredMetal = firstMultiTrigger.first.metal,
+                        triggeredIntent = firstMultiTrigger.first.intent,
+                    ),
+                )
+                return true
+            }
+
             if (incomingPriceForKarat > 0.0 || !title.isNullOrBlank() || !body.isNullOrBlank()) {
                 val effectivePrice = if (incomingPriceForKarat > 0.0) incomingPriceForKarat else threshold
                 val effectiveThreshold = if (threshold > 0.0) threshold else effectivePrice
@@ -227,6 +304,9 @@ class KingGoldMessagingService : FirebaseMessagingService() {
                         triggeredAbove = isAbove,
                         alertTitle = title,
                         alertBody = body,
+                        silverPrice = silverPrice,
+                        platinumPrice = platinumPrice,
+                        palladiumPrice = palladiumPrice,
                     ),
                 )
                 return posted

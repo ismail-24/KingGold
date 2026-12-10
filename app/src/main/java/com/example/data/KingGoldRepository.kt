@@ -162,8 +162,51 @@ object KingGoldRepository {
         "إيه معنى \"محفوظ في الضمان\"؟" to
             "نظام الضمان (Escrow) بيحفظ فلوسك عند King Gold لحد ما تستلم ذهبك بنفسك وتتأكد من الوزن والدمغة والفاتورة.",
         "لو المحل رفض التسليم أعمل إيه؟" to
-            "افتح تفاصيل الطلب واضغط \"الإبلاغ عن مشكلة\" فوراً. يتم تجميد المبلغ تلقائياً ويراجع فريقنا البلاغ ويرد عليك خلال ساعات، أو يُرد لك المبلغ كاملاً.",
+            "افتح تفاصيل الطلب واضغط \"الإبلاغ عن مشكلة\" أو افتح تذكرة دعم مرتبطة برقم الطلب. يتم تجميد المبلغ تلقائياً ويراجع فريقنا البلاغ ويرد عليك خلال ساعات.",
         "إزاي أتأكد إن المحل موثّق؟" to
             "كل محل عليه شارة الدمغة \"موثّق\" تم التحقق من سجله التجاري والبطاقة الضريبية وموقع المحل الفعلي وفواتيره الرسمية.",
+    )
+
+    val supportHelpGuides: List<com.example.model.SupportFaqItem> = listOf(
+        com.example.model.SupportFaqItem(
+            category = com.example.model.SupportCategory.ORDERS_ESCROW,
+            question = "كيف يعمل نظام الضمان (Escrow) عند الشراء من المحلات؟",
+            answer = "عند الدفع يظل المبلغ محجوزاً في حساب الضمان ولا يُحوّل للتاجر إلا بعد فحصك للقطعة والدمغة والفاتورة وإدخال رمز الاستلام.",
+        ),
+        com.example.model.SupportFaqItem(
+            category = com.example.model.SupportCategory.ORDERS_ESCROW,
+            question = "تأخر تجهيز الطلب أو أريد تعديل موعد الاستلام",
+            answer = "يمكنك فتح تذكرة دعم من صفحة تفاصيل الطلب أو إدخال رقم الطلب عند فتح التذكرة ليتواصل فريقنا مع التاجر فوراً.",
+        ),
+        com.example.model.SupportFaqItem(
+            category = com.example.model.SupportCategory.VAULT_WALLET,
+            question = "كم يستغرق اعتماد طلب الإيداع النقدي أو السحب الفعلي للذهب؟",
+            answer = "تتم مراجعة طلبات الإيداع بعد التحقق من مرجع التحويل، كما يتطلب السحب الفعلي رصيد ذهب لا يقل عن 1.000 جرام (1000 ملجم) مع تجهيز شحنة مؤمنة.",
+        ),
+        com.example.model.SupportFaqItem(
+            category = com.example.model.SupportCategory.SELL_GOLD,
+            question = "كيف يتم تسعير ذهبك عند البيع للمنصة؟",
+            answer = "بعد إرسال مواصفات القطعة وصورها يراجع فريق التقييم العيار والوزن ويرسل لك عرضاً رسمياً يمكنك قبوله أو إلغاؤه قبل تسوية القيمة في محفظتك.",
+        ),
+        com.example.model.SupportFaqItem(
+            category = com.example.model.SupportCategory.KYC_ACCOUNT,
+            question = "تحديث توثيق الهوية (KYC) وتأمين البصمة",
+            answer = "أكمل خطوات بطاقة الرقم القومي والصورة من صفحة الحساب لتفعيل الحدود الكاملة، ويمكنك تفعيل قفل البصمة لحماية الدخول والصفقات الكبيرة.",
+        ),
+        com.example.model.SupportFaqItem(
+            category = com.example.model.SupportCategory.INVEST_TRADING,
+            question = "هل صفقات منصة الاستثمار حقيقية أم محاكاة؟",
+            answer = "منصة الاستثمار تعمل بوضع التداول التجريبي (Paper Trading) للتدريب وتحليل المحافظ وإعادة التوازن دون تنفيذ عمليات مالية حقيقية عبر وسيط خارجي.",
+        ),
+        com.example.model.SupportFaqItem(
+            category = com.example.model.SupportCategory.MERCHANT_PARTNER,
+            question = "متطلبات انضمام تاجر جديد وإضافة منتجات",
+            answer = "سجّل بيانات المحل والسجل التجاري من بوابة التاجر؛ بعد مراجعة الإدارة واعتماد المتجر تظهر منتجاتك للعملاء بدون رسوم مصنعية إضافية مخفية.",
+        ),
+        com.example.model.SupportFaqItem(
+            category = com.example.model.SupportCategory.TECHNICAL_APP,
+            question = "مشكلة في تحديث أسعار الذهب أو الإشعارات",
+            answer = "تأكد من تفعيل إشعارات الأسعار واتصال الإنترنت، أو افتح تذكرة تقنية مع ذكر نوع المشكلة وسيتم فحصها من الفريق المختص.",
+        ),
     )
 }

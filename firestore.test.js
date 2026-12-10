@@ -1385,5 +1385,306 @@ test("daily_gold_prices collection: zero-trust writes, karat ordering, and publi
   assert.equal(publishedSnap.size, 2);
 });
 
+function validSupportTicketPayload(userId, overrides = {}) {
+  return {
+    userId,
+    userEmail: "alice@example.com",
+    userName: "Alice",
+    ticketRef: "CS-100201",
+    category: "ORDERS_ESCROW",
+    priority: "HIGH",
+    subject: "استفسار حول تسليم الطلب",
+    description: "لم أتمكن من استلام القطعة في الموعد المحدد وأرجو المتابعة.",
+    relatedOrderId: "KG-20485",
+    status: "OPEN",
+    lastMessagePreview: "لم أتمكن من استلام القطعة في الموعد المحدد وأرجو المتابعة.",
+    lastSenderRole: "CUSTOMER",
+    messageCount: 1,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...overrides,
+  };
+}
 
+function validSupportMessagePayload(ticketId, ticketUserId, senderUid, senderRole = "CUSTOMER", overrides = {}) {
+  return {
+    ticketId,
+    ticketUserId,
+    senderUid,
+    senderName: senderRole === "AGENT" ? "خدمة عملاء King Gold" : "Alice",
+    senderRole,
+    body: "تفاصيل إضافية بخصوص الموعد الجديد.",
+    createdAt: serverTimestamp(),
+    ...overrides,
+  };
+}
 
+test("support_tickets & messages: zero-trust isolation, batch creation, customer reply/close/reopen, and admin triage", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const admDb = adminContext(true).firestore();
+
+  // 1. Unauthenticated denied
+  await assertFails(unauthDb.collection("support_tickets").where("userId", "==", ALICE_UID).get());
+  await assertFails(
+    unauthDb.doc("support_tickets/sup_1").set(validSupportTicketPayload(ALICE_UID))
+  );
+
+  // 2. Customer cannot forge status=RESOLVED, assignedAdminUid, or spoof another userId on create
+  await assertFails(
+    aliceDb.doc("support_tickets/sup_bad_1").set(
+      validSupportTicketPayload(ALICE_UID, { status: "RESOLVED" })
+    )
+  );
+  await assertFails(
+    aliceDb.doc("support_tickets/sup_bad_2").set(
+      validSupportTicketPayload(BOB_UID)
+    )
+  );
+  await assertFails(
+    aliceDb.doc("support_tickets/sup_bad_3").set(
+      validSupportTicketPayload(ALICE_UID, { assignedAdminUid: ADMIN_UID })
+    )
+  );
+
+  // 3. Valid atomic batch creation of ticket + initial message
+  const createBatch = aliceDb.batch();
+  createBatch.set(
+    aliceDb.doc("support_tickets/sup_1"),
+    validSupportTicketPayload(ALICE_UID)
+  );
+  createBatch.set(
+    aliceDb.doc("support_tickets/sup_1/messages/msg_1"),
+    validSupportMessagePayload("sup_1", ALICE_UID, ALICE_UID, "CUSTOMER", {
+      body: "لم أتمكن من استلام القطعة في الموعد المحدد وأرجو المتابعة.",
+    })
+  );
+  await assertSucceeds(createBatch.commit());
+
+  // 4. Bob cannot read, list, update, or post messages into Alice's ticket
+  await assertFails(bobDb.doc("support_tickets/sup_1").get());
+  await assertFails(bobDb.collection("support_tickets").get());
+  await assertFails(aliceDb.collection("support_tickets").get()); // unfiltered list denied for regular user
+  await assertFails(bobDb.doc("support_tickets/sup_1/messages/msg_1").get());
+  await assertFails(
+    bobDb.doc("support_tickets/sup_1/messages/msg_bob").set(
+      validSupportMessagePayload("sup_1", ALICE_UID, BOB_UID, "CUSTOMER")
+    )
+  );
+
+  // 5. Alice's filtered list queries succeed
+  const aliceTickets = await assertSucceeds(
+    aliceDb.collection("support_tickets").where("userId", "==", ALICE_UID).get()
+  );
+  assert.equal(aliceTickets.size, 1);
+  const aliceMsgs = await assertSucceeds(
+    aliceDb.collection("support_tickets/sup_1/messages").where("ticketUserId", "==", ALICE_UID).get()
+  );
+  assert.equal(aliceMsgs.size, 1);
+
+  // 6. Customer cannot spoof AGENT role in messages or set ticket RESOLVED directly
+  await assertFails(
+    aliceDb.doc("support_tickets/sup_1/messages/msg_spoof").set(
+      validSupportMessagePayload("sup_1", ALICE_UID, ALICE_UID, "AGENT")
+    )
+  );
+  await assertFails(
+    aliceDb.doc("support_tickets/sup_1").update({
+      status: "RESOLVED",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // 7. Admin reads queue, sends AGENT reply atomically, and marks ticket IN_PROGRESS -> RESOLVED
+  await assertSucceeds(admDb.collection("support_tickets").get());
+  const admReplyBatch = admDb.batch();
+  admReplyBatch.update(admDb.doc("support_tickets/sup_1"), {
+    status: "IN_PROGRESS",
+    assignedAdminUid: ADMIN_UID,
+    lastMessagePreview: "تم التواصل مع التاجر وتأكيد الموعد البديل.",
+    lastSenderRole: "AGENT",
+    messageCount: 2,
+    updatedAt: serverTimestamp(),
+  });
+  admReplyBatch.set(
+    admDb.doc("support_tickets/sup_1/messages/msg_2"),
+    validSupportMessagePayload("sup_1", ALICE_UID, ADMIN_UID, "AGENT", {
+      body: "تم التواصل مع التاجر وتأكيد الموعد البديل.",
+    })
+  );
+  await assertSucceeds(admReplyBatch.commit());
+
+  // 8. Customer sends follow-up reply atomically (messageCount increments 2 -> 3)
+  const aliceReplyBatch = aliceDb.batch();
+  aliceReplyBatch.update(aliceDb.doc("support_tickets/sup_1"), {
+    status: "IN_PROGRESS",
+    lastMessagePreview: "شكراً لكم، سأتوجه للمحل الساعة 5 مساءً.",
+    lastSenderRole: "CUSTOMER",
+    messageCount: 3,
+    updatedAt: serverTimestamp(),
+  });
+  aliceReplyBatch.set(
+    aliceDb.doc("support_tickets/sup_1/messages/msg_3"),
+    validSupportMessagePayload("sup_1", ALICE_UID, ALICE_UID, "CUSTOMER", {
+      body: "شكراً لكم، سأتوجه للمحل الساعة 5 مساءً.",
+    })
+  );
+  await assertSucceeds(aliceReplyBatch.commit());
+
+  // 9. Admin marks RESOLVED with resolutionNote; customer closes and reopens; CLOSED blocks replies
+  await assertSucceeds(
+    admDb.doc("support_tickets/sup_1").update({
+      status: "RESOLVED",
+      resolutionNote: "تم تسليم القطعة بنجاح وإغلاق الشكوى.",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.doc("support_tickets/sup_1").update({
+      status: "CLOSED",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  const closedReplyBatch = aliceDb.batch();
+  closedReplyBatch.update(aliceDb.doc("support_tickets/sup_1"), {
+    status: "OPEN",
+    lastMessagePreview: "رد بعد الإغلاق",
+    lastSenderRole: "CUSTOMER",
+    messageCount: 4,
+    updatedAt: serverTimestamp(),
+  });
+  closedReplyBatch.set(
+    aliceDb.doc("support_tickets/sup_1/messages/msg_4"),
+    validSupportMessagePayload("sup_1", ALICE_UID, ALICE_UID, "CUSTOMER", {
+      body: "رد بعد الإغلاق",
+    })
+  );
+  await assertFails(closedReplyBatch.commit());
+
+  // Customer reopens CLOSED ticket -> OPEN, then immutable messages/deletes stay blocked
+  await assertSucceeds(
+    aliceDb.doc("support_tickets/sup_1").update({
+      status: "OPEN",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    aliceDb.doc("support_tickets/sup_1/messages/msg_1").update({ body: "تعديل مرفوض" })
+  );
+  await assertFails(aliceDb.doc("support_tickets/sup_1").delete());
+});
+
+function validPriceAlertPayload(userId, overrides = {}) {
+  return {
+    userId,
+    metal: "SILVER",
+    intent: "BUY_TARGET",
+    targetPriceEgp: 54.5,
+    enabled: true,
+    repeatAfterRearm: true,
+    wasTriggered: false,
+    note: "تجميع فضة 999 عند التراجع",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...overrides,
+  };
+}
+
+test("users/{userId}/price_alerts: owner CRUD, multi-metal buy/sell schema validation, and cross-user isolation", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // 1. Unauthenticated denied
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/price_alerts`).get());
+  await assertFails(
+    unauthDb.doc(`users/${ALICE_UID}/price_alerts/alert_1`).set(validPriceAlertPayload(ALICE_UID))
+  );
+
+  // 2. Reject invalid metal, invalid intent, negative price, spoofed userId, or extra ID field
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/price_alerts/bad_metal`).set(
+      validPriceAlertPayload(ALICE_UID, { metal: "COPPER" })
+    )
+  );
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/price_alerts/bad_intent`).set(
+      validPriceAlertPayload(ALICE_UID, { intent: "HOLD" })
+    )
+  );
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/price_alerts/bad_price`).set(
+      validPriceAlertPayload(ALICE_UID, { targetPriceEgp: -10 })
+    )
+  );
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/price_alerts/bad_owner`).set(
+      validPriceAlertPayload(BOB_UID)
+    )
+  );
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/price_alerts/bad_id_field`).set(
+      validPriceAlertPayload(ALICE_UID, { id: "bad_id_field" })
+    )
+  );
+
+  // 3. Alice creates BUY_TARGET on SILVER and SELL_TARGET on PLATINUM
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/price_alerts/alert_silver_buy`).set(
+      validPriceAlertPayload(ALICE_UID, {
+        metal: "SILVER",
+        intent: "BUY_TARGET",
+        targetPriceEgp: 52.0,
+      })
+    )
+  );
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/price_alerts/alert_platinum_sell`).set(
+      validPriceAlertPayload(ALICE_UID, {
+        metal: "PLATINUM",
+        intent: "SELL_TARGET",
+        targetPriceEgp: 1750.0,
+        note: "جني أرباح البلاتين",
+      })
+    )
+  );
+
+  // 4. Alice lists her alerts; Bob cannot read, list, update, or delete Alice's alerts
+  const aliceAlerts = await assertSucceeds(aliceDb.collection(`users/${ALICE_UID}/price_alerts`).get());
+  assert.equal(aliceAlerts.size, 2);
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/price_alerts`).get());
+  await assertFails(bobDb.doc(`users/${ALICE_UID}/price_alerts/alert_silver_buy`).get());
+  await assertFails(
+    bobDb.doc(`users/${ALICE_UID}/price_alerts/alert_silver_buy`).update({
+      enabled: false,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(bobDb.doc(`users/${ALICE_UID}/price_alerts/alert_silver_buy`).delete());
+
+  // 5. Alice updates triggered state & re-arms cleanly, while immutable createdAt/userId are protected
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/price_alerts/alert_silver_buy`).update({
+      wasTriggered: true,
+      lastTriggeredPriceEgp: 51.5,
+      lastTriggeredAtMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/price_alerts/alert_silver_buy`).update({
+      userId: BOB_UID,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/price_alerts/alert_silver_buy`).update({
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // 6. Owner delete succeeds
+  await assertSucceeds(aliceDb.doc(`users/${ALICE_UID}/price_alerts/alert_platinum_sell`).delete());
+});

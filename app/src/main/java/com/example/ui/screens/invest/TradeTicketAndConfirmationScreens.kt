@@ -85,15 +85,17 @@ fun TradeTicketScreen(
     onBack: () -> Unit,
     onSubmitOrder: (OrderSide, OrderInputMode, OrderExecutionMode, Double) -> InvestmentOrder,
     onOpenOrderHistory: () -> Unit,
+    initialInputMode: OrderInputMode = OrderInputMode.QUANTITY,
+    initialRawInput: String = "5",
 ) {
     val p = LocalInvestPalette.current
     val isAr = LocalInvestArabic.current
     val coroutineScope = rememberCoroutineScope()
 
-    var side by rememberSaveable { mutableStateOf(initialSide) }
-    var inputMode by rememberSaveable { mutableStateOf(OrderInputMode.QUANTITY) }
+    var side by rememberSaveable(asset.id, initialSide) { mutableStateOf(initialSide) }
+    var inputMode by rememberSaveable(asset.id, initialSide, initialInputMode) { mutableStateOf(initialInputMode) }
     var executionMode by rememberSaveable { mutableStateOf(OrderExecutionMode.INSTANT_MARKET) }
-    var rawInput by rememberSaveable { mutableStateOf("5") }
+    var rawInput by rememberSaveable(asset.id, initialSide, initialInputMode, initialRawInput) { mutableStateOf(initialRawInput) }
     var showReviewDialog by remember { mutableStateOf(false) }
     var isVerifyingTrade by remember { mutableStateOf(false) }
     var tradeBiometricError by remember { mutableStateOf<String?>(null) }

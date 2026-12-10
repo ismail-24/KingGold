@@ -17,10 +17,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Balance
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -48,6 +51,7 @@ fun InvestmentPortfolioScreen(
     onOpenAsset: (InvestmentAsset) -> Unit,
     onTradeAsset: (InvestmentAsset, OrderSide) -> Unit,
     onExploreMarkets: () -> Unit,
+    onOpenRebalance: () -> Unit = {},
 ) {
     val p = LocalInvestPalette.current
     val isAr = LocalInvestArabic.current
@@ -103,6 +107,76 @@ fun InvestmentPortfolioScreen(
                 allocations = summary.categoryAllocations,
                 totalHoldingsValueEgp = summary.holdingsValueEgp,
             )
+        }
+
+        item {
+            val plan = uiState.rebalancePlan
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("invest_portfolio_rebalance_card"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = p.surface),
+                border = BorderStroke(1.dp, p.accentBrass.copy(alpha = 0.5f)),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(p.accentBrassSoft)
+                                .padding(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Balance,
+                                contentDescription = null,
+                                tint = p.accentBrass,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tr("إعادة توازن المحفظة (Rebalance)", "Portfolio Rebalance Tool"),
+                                style = AppText.display.copy(fontSize = 15.sp, color = p.primaryText),
+                            )
+                            Text(
+                                text = if (plan.actionableCount > 0) {
+                                    tr(
+                                        "أقصى انحراف ${String.format(Locale.US, "%.1f%%", plan.maxAbsDriftPct)} · ${plan.actionableCount} أوامر مقترحة",
+                                        "Max drift ${String.format(Locale.US, "%.1f%%", plan.maxAbsDriftPct)} · ${plan.actionableCount} suggested trades",
+                                    )
+                                } else {
+                                    tr(
+                                        "حدّد الأوزان المستهدفة وحافظ على توازن محفظتك",
+                                        "Set target allocation % and keep holdings balanced",
+                                    )
+                                },
+                                style = AppText.body.copy(fontSize = 11.5.sp, color = p.secondaryText),
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = onOpenRebalance,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("invest_open_rebalance_btn"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = p.accentBrass,
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        Icon(Icons.Outlined.Balance, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = tr("ضبط الأوزان وإعادة التوازن", "Rebalance Portfolio"),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+            }
         }
 
         item {

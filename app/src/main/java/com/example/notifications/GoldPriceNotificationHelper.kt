@@ -13,7 +13,13 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.model.AlertTradeIntent
+import com.example.model.PreciousMetal
+import com.example.model.PriceAlertEvaluator
+import com.example.model.PriceAlertRule
 import com.example.ui.navigation.Routes
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.abs
 
@@ -33,6 +39,12 @@ data class ThresholdCrossingResult(
     val isAbove: Boolean,
 )
 
+data class MultiMetalEvaluationOutcome(
+    val triggeredRules: List<Pair<PriceAlertRule, Double>>,
+    val rearmedRuleIds: List<String>,
+    val updatedRules: List<PriceAlertRule>,
+)
+
 object GoldPriceNotificationHelper {
 
     const val EXTRA_TARGET_ROUTE = "extra_target_route"
@@ -43,9 +55,11 @@ object GoldPriceNotificationHelper {
     private const val KEY_TARGET = "alert_target"
     private const val KEY_LAST_RULE_KEY = "alert_last_rule_key"
     private const val KEY_WAS_CROSSED = "alert_was_crossed"
+    private const val KEY_MULTI_METAL_RULES = "multi_metal_alert_rules_json"
     private const val NOTIFICATION_ID_24K_DROP = 2401
     private const val NOTIFICATION_ID_FLUCTUATION = 2402
     private const val NOTIFICATION_ID_SHOP_OFFER_BASE = 2500
+    private const val NOTIFICATION_ID_MULTI_METAL_BASE = 2600
 
     fun hasNotificationPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
@@ -102,6 +116,133 @@ object GoldPriceNotificationHelper {
             above = prefs.getBoolean(KEY_ABOVE, false),
             karat = karat,
             thresholdText = prefs.getString(KEY_TARGET, "6000") ?: "6000",
+        )
+    }
+
+    fun savePreciousMetalAlertRulesCache(
+        context: Context,
+        rules: List<PriceAlertRule>,
+    ) {
+        val array = JSONArray()
+        rules.forEach { rule ->
+            val obj = JSONObject().apply {
+                put("id", rule.id)
+                put("userId", rule.userId)
+                put("metal", rule.metal.name)
+                put("intent", rule.intent.name)
+                put("targetPriceEgp", rule.targetPriceEgp)
+                put("enabled", rule.enabled)
+                put("repeatAfterRearm", rule.repeatAfterRearm)
+                put("wasTriggered", rule.wasTriggered)
+                if (rule.lastTriggeredPriceEgp != null) {
+                    put("lastTriggeredPriceEgp", rule.lastTriggeredPriceEgp)
+                }
+                if (rule.lastTriggeredAtMs != null) {
+                    put("lastTriggeredAtMs", rule.lastTriggeredAtMs)
+                }
+                put("note", rule.note)
+                put("createdAtMs", rule.createdAtMs)
+                put("updatedAtMs", rule.updatedAtMs)
+            }
+            array.put(obj)
+        }
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_MULTI_METAL_RULES, array.toString())
+            .commit()
+    }
+
+    fun loadPreciousMetalAlertRulesCache(context: Context): List<PriceAlertRule> {
+        val raw = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_MULTI_METAL_RULES, null)
+            ?.takeIf { it.isNotBlank() }
+            ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val metal = PreciousMetal.fromNameOrNull(obj.optString("metal")) ?: continue
+                    val intent = AlertTradeIntent.fromNameOrNull(obj.optString("intent")) ?: continue
+                    val target = obj.optDouble("targetPriceEgp", Double.NaN)
+                    if (id.isBlank() || target.isNaN() || target <= 0.0) continue
+                    add(
+                        PriceAlertRule(
+                            id = id,
+                            userId = obj.optString("userId"),
+                            metal = metal,
+                            intent = intent,
+                            targetPriceEgp = target,
+                            enabled = obj.optBoolean("enabled", true),
+                            repeatAfterRearm = obj.optBoolean("repeatAfterRearm", true),
+                            wasTriggered = obj.optBoolean("wasTriggered", false),
+                            lastTriggeredPriceEgp = obj.optDouble("lastTriggeredPriceEgp", Double.NaN)
+                                .takeIf { !it.isNaN() && it > 0.0 },
+                            lastTriggeredAtMs = if (obj.has("lastTriggeredAtMs")) {
+                                obj.optLong("lastTriggeredAtMs")
+                            } else {
+                                null
+                            },
+                            note = obj.optString("note"),
+                            createdAtMs = obj.optLong("createdAtMs", 0L),
+                            updatedAtMs = obj.optLong("updatedAtMs", 0L),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun evaluateMultiMetalRulesAndNotify(
+        context: Context,
+        pricesByMetal: Map<PreciousMetal, Double>,
+        postNotifications: Boolean = true,
+    ): MultiMetalEvaluationOutcome {
+        val cached = loadPreciousMetalAlertRulesCache(context)
+        if (cached.isEmpty() || pricesByMetal.isEmpty()) {
+            return MultiMetalEvaluationOutcome(emptyList(), emptyList(), cached)
+        }
+        val nowMs = System.currentTimeMillis()
+        val triggered = mutableListOf<Pair<PriceAlertRule, Double>>()
+        val rearmed = mutableListOf<String>()
+        val updated = cached.map { rule ->
+            val currentPrice = pricesByMetal[rule.metal] ?: return@map rule
+            if (PriceAlertEvaluator.shouldTrigger(rule, currentPrice)) {
+                val firedRule = rule.copy(
+                    wasTriggered = true,
+                    lastTriggeredPriceEgp = currentPrice,
+                    lastTriggeredAtMs = nowMs,
+                    updatedAtMs = nowMs,
+                )
+                if (postNotifications) {
+                    showPreciousMetalTargetAlert(
+                        context = context,
+                        rule = firedRule,
+                        currentPriceEgp = currentPrice,
+                    )
+                }
+                triggered.add(firedRule to currentPrice)
+                firedRule
+            } else if (PriceAlertEvaluator.shouldRearm(rule, currentPrice)) {
+                rearmed.add(rule.id)
+                rule.copy(
+                    wasTriggered = false,
+                    updatedAtMs = nowMs,
+                )
+            } else {
+                rule
+            }
+        }
+        if (triggered.isNotEmpty() || rearmed.isNotEmpty()) {
+            savePreciousMetalAlertRulesCache(context, updated)
+        }
+        return MultiMetalEvaluationOutcome(
+            triggeredRules = triggered,
+            rearmedRuleIds = rearmed,
+            updatedRules = updated,
         )
     }
 
@@ -294,6 +435,50 @@ object GoldPriceNotificationHelper {
         )
     }
 
+    fun showPreciousMetalTargetAlert(
+        context: Context,
+        rule: PriceAlertRule,
+        currentPriceEgp: Double,
+        customTitle: String? = null,
+        customBody: String? = null,
+    ): Boolean {
+        ensureAllNotificationChannels(context)
+        if (!hasNotificationPermission(context)) return false
+
+        val channelId = context.getString(R.string.fcm_price_alert_channel_id)
+        val formattedPrice = formatMetalAlertPrice(currentPriceEgp)
+        val formattedTarget = formatMetalAlertPrice(rule.targetPriceEgp)
+
+        val defaultTitle = when (rule.intent) {
+            AlertTradeIntent.BUY_TARGET -> "فرصة شراء: ${rule.metal.arabicName}"
+            AlertTradeIntent.SELL_TARGET -> "هدف البيع تحقق: ${rule.metal.arabicName}"
+        }
+        val baseBody = when (rule.intent) {
+            AlertTradeIntent.BUY_TARGET ->
+                "هبط سعر ${rule.metal.arabicName} إلى $formattedPrice ${rule.metal.unitLabel} (هدف الشراء: $formattedTarget ج.م)."
+            AlertTradeIntent.SELL_TARGET ->
+                "ارتفع سعر ${rule.metal.arabicName} إلى $formattedPrice ${rule.metal.unitLabel} (هدف البيع: $formattedTarget ج.م)."
+        }
+        val defaultBody = if (rule.note.isNotBlank()) {
+            "$baseBody · ${rule.note}"
+        } else {
+            baseBody
+        }
+
+        val title = customTitle?.takeIf { it.isNotBlank() } ?: defaultTitle
+        val body = customBody?.takeIf { it.isNotBlank() } ?: defaultBody
+        val notificationId = NOTIFICATION_ID_MULTI_METAL_BASE + (rule.id.hashCode() and 0x0FFF)
+
+        return postNotification(
+            context = context,
+            channelId = channelId,
+            notificationId = notificationId,
+            title = title,
+            body = body,
+            targetRoute = Routes.PRICE_INSIGHT,
+        )
+    }
+
     fun showPriceFluctuationAlert(
         context: Context,
         karat: Int,
@@ -352,6 +537,11 @@ object GoldPriceNotificationHelper {
             body = body,
             targetRoute = targetRoute,
         )
+    }
+
+    private fun formatMetalAlertPrice(value: Double): String {
+        val decimals = if (value < 500.0) 2 else 0
+        return String.format(Locale.US, "%,.${decimals}f", value)
     }
 
     private fun postNotification(

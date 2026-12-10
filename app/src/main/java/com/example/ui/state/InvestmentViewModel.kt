@@ -9,6 +9,7 @@ import com.example.data.InvestmentAccountingEngine
 import com.example.data.InvestmentStore
 import com.example.data.MarketDataProvider
 import com.example.data.OrderValidationResult
+import com.example.data.PortfolioRebalanceEngine
 import com.example.data.SimulatedMarketDataProvider
 import com.example.model.FinancialNewsTopic
 import com.example.model.FinancialNewsUiState
@@ -30,6 +31,9 @@ import com.example.model.OrderInputMode
 import com.example.model.OrderSide
 import com.example.model.PortfolioPerformancePoint
 import com.example.model.PortfolioSummary
+import com.example.model.RebalanceExecutionSummary
+import com.example.model.RebalancePlan
+import com.example.model.RebalancePreset
 import com.example.model.TimeframeRange
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -62,6 +66,10 @@ data class InvestmentUiState(
     val newsTopic: FinancialNewsTopic = FinancialNewsTopic.ALL,
     val newsState: FinancialNewsUiState = FinancialNewsUiState.Idle,
     val autoFetchNews: Boolean = true,
+    val draftTargetAllocations: Map<String, Double> = emptyMap(),
+    val rebalanceIncludeCash: Boolean = false,
+    val rebalancePlan: RebalancePlan = RebalancePlan(),
+    val lastRebalanceSummary: RebalanceExecutionSummary? = null,
 ) {
     val isArabic: Boolean
         get() = accountData.settings.language == InvestmentLanguage.AR
@@ -137,6 +145,11 @@ class InvestmentViewModel(
                     assets = current.assets,
                     accountData = saved,
                     current = current,
+                    overrideTargets = PortfolioRebalanceEngine.resolveInitialTargets(
+                        account = saved,
+                        summary = InvestmentAccountingEngine.computePortfolioSummary(saved, current.assets),
+                        allAssets = current.assets,
+                    ),
                 )
             }
         }
@@ -379,9 +392,17 @@ class InvestmentViewModel(
         val currentSettings = _uiState.value.accountData.settings
         val fresh = SimulatedMarketDataProvider.defaultPaperAccountSeed().copy(settings = currentSettings)
         val isAr = currentSettings.language == InvestmentLanguage.AR
+        val freshSummary = InvestmentAccountingEngine.computePortfolioSummary(fresh, _uiState.value.assets)
+        val freshTargets = PortfolioRebalanceEngine.resolveInitialTargets(
+            account = fresh,
+            summary = freshSummary,
+            allAssets = _uiState.value.assets,
+        )
         persistAccount(
             updated = fresh,
             bannerMessage = if (isAr) "تمت إعادة ضبط المحفظة التجريبية إلى الوضع الافتراضي" else "Paper portfolio reset to default starting state",
+            overrideTargets = freshTargets,
+            lastRebalanceSummary = null,
         )
     }
 
@@ -413,6 +434,168 @@ class InvestmentViewModel(
     fun simulateGrowth(input: GrowthSimulationInput): GrowthSimulationResult =
         InvestmentAccountingEngine.simulatePortfolioGrowth(input)
 
+    fun updateTargetAllocation(assetId: String, targetPct: Double) {
+        val clamped = PortfolioRebalanceEngine.round1(targetPct.coerceIn(0.0, 100.0))
+        val current = _uiState.value
+        val nextTargets = current.draftTargetAllocations.toMutableMap().apply {
+            put(assetId, clamped)
+        }
+        _uiState.update { s ->
+            buildUiState(
+                isLoading = s.isLoading,
+                assets = s.assets,
+                accountData = s.accountData,
+                current = s,
+                overrideTargets = nextTargets,
+                lastRebalanceSummary = null,
+            )
+        }
+    }
+
+    fun addAssetToRebalanceTargets(assetId: String, initialPct: Double = 10.0) {
+        val current = _uiState.value
+        if (current.assetById(assetId) == null) return
+        val nextTargets = current.draftTargetAllocations.toMutableMap()
+        if (!nextTargets.containsKey(assetId)) {
+            nextTargets[assetId] = PortfolioRebalanceEngine.round1(initialPct.coerceIn(0.0, 100.0))
+        }
+        _uiState.update { s ->
+            buildUiState(
+                isLoading = s.isLoading,
+                assets = s.assets,
+                accountData = s.accountData,
+                current = s,
+                overrideTargets = nextTargets,
+                lastRebalanceSummary = null,
+            )
+        }
+    }
+
+    fun removeAssetFromRebalanceTargets(assetId: String) {
+        val current = _uiState.value
+        val ownsAsset = current.accountData.holdings.any { it.assetId == assetId && it.units >= 0.0005 }
+        val nextTargets = current.draftTargetAllocations.toMutableMap()
+        if (ownsAsset) {
+            nextTargets[assetId] = 0.0
+        } else {
+            nextTargets.remove(assetId)
+        }
+        _uiState.update { s ->
+            buildUiState(
+                isLoading = s.isLoading,
+                assets = s.assets,
+                accountData = s.accountData,
+                current = s,
+                overrideTargets = nextTargets,
+                lastRebalanceSummary = null,
+            )
+        }
+    }
+
+    fun applyRebalancePreset(preset: RebalancePreset) {
+        val current = _uiState.value
+        val presetTargets = PortfolioRebalanceEngine.buildPresetTargets(
+            preset = preset,
+            summary = current.portfolioSummary,
+            currentTargetAssetIds = current.draftTargetAllocations.keys,
+            allAssets = current.assets,
+        )
+        _uiState.update { s ->
+            buildUiState(
+                isLoading = s.isLoading,
+                assets = s.assets,
+                accountData = s.accountData,
+                current = s,
+                overrideTargets = presetTargets,
+                lastRebalanceSummary = null,
+            )
+        }
+    }
+
+    fun normalizeRebalanceTargets() {
+        val current = _uiState.value
+        val normalized = PortfolioRebalanceEngine.normalizeTargetsTo100(current.draftTargetAllocations)
+        _uiState.update { s ->
+            buildUiState(
+                isLoading = s.isLoading,
+                assets = s.assets,
+                accountData = s.accountData,
+                current = s,
+                overrideTargets = normalized,
+                lastRebalanceSummary = null,
+            )
+        }
+    }
+
+    fun setRebalanceIncludeCash(includeCash: Boolean) {
+        _uiState.update { s ->
+            buildUiState(
+                isLoading = s.isLoading,
+                assets = s.assets,
+                accountData = s.accountData,
+                current = s,
+                includeCashOverride = includeCash,
+            )
+        }
+    }
+
+    fun saveTargetAllocations() {
+        val current = _uiState.value
+        val isAr = current.isArabic
+        val normalized = if (current.rebalancePlan.isTargetSumValid) {
+            current.draftTargetAllocations
+        } else {
+            PortfolioRebalanceEngine.normalizeTargetsTo100(current.draftTargetAllocations)
+        }
+        val cleaned = normalized.filterValues { it > 0.0 }
+        val updated = current.accountData.copy(targetAssetAllocations = cleaned)
+        persistAccount(
+            updated = updated,
+            bannerMessage = if (isAr) "تم حفظ أوزان التوزيع المستهدف للمحفظة" else "Saved target portfolio allocation weights",
+            overrideTargets = cleaned,
+        )
+    }
+
+    fun executeRebalancePlan(): RebalanceExecutionSummary {
+        val current = _uiState.value
+        val isAr = current.isArabic
+        val normalizedTargets = if (current.rebalancePlan.isTargetSumValid) {
+            current.draftTargetAllocations
+        } else {
+            PortfolioRebalanceEngine.normalizeTargetsTo100(current.draftTargetAllocations)
+        }
+        val planToRun = PortfolioRebalanceEngine.computePlan(
+            account = current.accountData,
+            summary = current.portfolioSummary,
+            allAssets = current.assets,
+            targetWeightsPct = normalizedTargets,
+            includeAvailableCash = current.rebalanceIncludeCash,
+        )
+        val (updatedAccount, execSummary) = PortfolioRebalanceEngine.executeRebalancePlan(
+            account = current.accountData,
+            plan = planToRun,
+        )
+        val savedTargets = normalizedTargets.filterValues { it > 0.0 }
+        val finalAccount = updatedAccount.copy(targetAssetAllocations = savedTargets)
+        val msg = if (isAr) {
+            "تم تنفيذ ${execSummary.completedCount} أوامر لإعادة توازن المحفظة"
+        } else {
+            "Executed ${execSummary.completedCount} rebalance trades"
+        }
+        persistAccount(
+            updated = finalAccount,
+            lastExecutedOrder = execSummary.executedOrders.lastOrNull() ?: current.lastExecutedOrder,
+            bannerMessage = msg,
+            overrideTargets = savedTargets,
+            lastRebalanceSummary = execSummary,
+        )
+        return execSummary
+    }
+
+    fun clearLastRebalanceSummary() {
+        _uiState.update { it.copy(lastRebalanceSummary = null) }
+    }
+
     fun clearMessages() {
         _uiState.update { it.copy(bannerMessage = null, errorMessage = null) }
     }
@@ -425,6 +608,8 @@ class InvestmentViewModel(
         updated: InvestmentAccountData,
         lastExecutedOrder: InvestmentOrder? = _uiState.value.lastExecutedOrder,
         bannerMessage: String? = null,
+        overrideTargets: Map<String, Double>? = null,
+        lastRebalanceSummary: RebalanceExecutionSummary? = _uiState.value.lastRebalanceSummary,
     ) {
         _uiState.update { current ->
             buildUiState(
@@ -434,6 +619,8 @@ class InvestmentViewModel(
                 current = current,
                 lastExecutedOrder = lastExecutedOrder,
                 bannerMessage = bannerMessage,
+                overrideTargets = overrideTargets,
+                lastRebalanceSummary = lastRebalanceSummary,
             )
         }
         viewModelScope.launch {
@@ -448,6 +635,9 @@ class InvestmentViewModel(
         current: InvestmentUiState?,
         lastExecutedOrder: InvestmentOrder? = current?.lastExecutedOrder,
         bannerMessage: String? = current?.bannerMessage,
+        overrideTargets: Map<String, Double>? = null,
+        includeCashOverride: Boolean? = null,
+        lastRebalanceSummary: RebalanceExecutionSummary? = current?.lastRebalanceSummary,
     ): InvestmentUiState {
         val summary = InvestmentAccountingEngine.computePortfolioSummary(accountData, assets)
         val range = current?.selectedTimeframe ?: TimeframeRange.MONTH_1
@@ -456,6 +646,17 @@ class InvestmentViewModel(
             range = range,
             summary = summary,
             isArabic = isAr,
+        )
+        val targets = overrideTargets
+            ?: current?.draftTargetAllocations?.takeIf { it.isNotEmpty() }
+            ?: PortfolioRebalanceEngine.resolveInitialTargets(accountData, summary, assets)
+        val includeCash = includeCashOverride ?: (current?.rebalanceIncludeCash ?: false)
+        val rebalancePlan = PortfolioRebalanceEngine.computePlan(
+            account = accountData,
+            summary = summary,
+            allAssets = assets,
+            targetWeightsPct = targets,
+            includeAvailableCash = includeCash,
         )
         return InvestmentUiState(
             isLoading = isLoading,
@@ -475,6 +676,10 @@ class InvestmentViewModel(
             newsTopic = current?.newsTopic ?: FinancialNewsTopic.ALL,
             newsState = current?.newsState ?: FinancialNewsUiState.Idle,
             autoFetchNews = autoFetchNews,
+            draftTargetAllocations = targets,
+            rebalanceIncludeCash = includeCash,
+            rebalancePlan = rebalancePlan,
+            lastRebalanceSummary = lastRebalanceSummary,
         )
     }
 }

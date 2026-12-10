@@ -393,6 +393,74 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
       },
       "required": ["dateKey", "dayLabel", "price24kPerGramPiasters", "price21kPerGramPiasters", "price18kPerGramPiasters", "source", "published", "updatedByAdminUid", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer service support ticket owned by an authenticated user and triaged by platform support admins",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the ticket creator" },
+        "userEmail": { "type": "string" },
+        "userName": { "type": "string" },
+        "ticketRef": { "type": "string", "description": "Human-readable ticket reference code (e.g. CS-482103)" },
+        "category": { "type": "string", "enum": ["ORDERS_ESCROW", "VAULT_WALLET", "SELL_GOLD", "KYC_ACCOUNT", "INVEST_TRADING", "MERCHANT_PARTNER", "TECHNICAL_APP"] },
+        "priority": { "type": "string", "enum": ["LOW", "NORMAL", "HIGH", "URGENT"] },
+        "subject": { "type": "string" },
+        "description": { "type": "string" },
+        "relatedOrderId": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"] },
+        "lastMessagePreview": { "type": "string" },
+        "lastSenderRole": { "type": "string", "enum": ["CUSTOMER", "AGENT"] },
+        "messageCount": { "type": "integer" },
+        "assignedAdminUid": { "type": "string" },
+        "resolutionNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "userEmail", "userName", "ticketRef", "category", "priority", "subject", "description", "status", "lastMessagePreview", "lastSenderRole", "messageCount", "createdAt", "updatedAt"]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "Immutable message inside a customer service support ticket conversation thread",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string" },
+        "ticketUserId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["CUSTOMER", "AGENT"] },
+        "body": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" }
+      },
+      "required": ["ticketId", "ticketUserId", "senderUid", "senderName", "senderRole", "body", "createdAt"]
+    },
+    "PriceAlertRule": {
+      "title": "PriceAlertRule",
+      "description": "User-configured real-time target buying or selling price alert for gold and precious metals",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the alert owner" },
+        "metal": {
+          "type": "string",
+          "enum": ["GOLD_24K", "GOLD_21K", "GOLD_18K", "GOLD_POUND", "SILVER", "PLATINUM", "PALLADIUM"],
+          "description": "Precious metal or gold karat tracked by the alert"
+        },
+        "intent": {
+          "type": "string",
+          "enum": ["BUY_TARGET", "SELL_TARGET"],
+          "description": "BUY_TARGET triggers at or below target price; SELL_TARGET triggers at or above target price"
+        },
+        "targetPriceEgp": { "type": "number", "description": "Target threshold price in EGP" },
+        "enabled": { "type": "boolean" },
+        "repeatAfterRearm": { "type": "boolean" },
+        "wasTriggered": { "type": "boolean" },
+        "lastTriggeredPriceEgp": { "type": "number" },
+        "lastTriggeredAtMs": { "type": "integer" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "metal", "intent", "targetPriceEgp", "enabled", "repeatAfterRearm", "wasTriggered", "note", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -475,6 +543,18 @@
     "/daily_gold_prices/{dateId}": {
       "schema": { "$ref": "#/entities/DailyGoldPrice" },
       "description": "Daily gold price series for 24k, 21k, and 18k trend charts"
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Customer service support tickets scoped to the creator and admins"
+    },
+    "/support_tickets/{ticketId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SupportMessage" },
+      "description": "Conversation messages for a customer service ticket"
+    },
+    "/users/{userId}/price_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/PriceAlertRule" },
+      "description": "Per-user real-time buy/sell price alert targets for gold, silver, platinum, and palladium"
     }
   }
 }

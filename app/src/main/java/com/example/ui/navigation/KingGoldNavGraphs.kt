@@ -77,8 +77,22 @@ internal fun NavGraphBuilder.registerSecondaryDestinations(
             isAuthenticated = isAuthorized,
             viewModel = viewModelProvider(),
             onUnauthorized = { navController.redirectToLogin() },
-        ) {
+        ) { vm ->
+            val uiState by vm.uiState.collectAsStateWithLifecycle()
+            DisposableEffect(vm) {
+                onDispose {
+                    vm.selectSupportTicket(null)
+                    vm.clearActionMessages()
+                }
+            }
             SupportScreen(
+                uiState = uiState,
+                onCreateTicket = vm::createSupportTicket,
+                onSelectTicket = vm::selectSupportTicket,
+                onSendReply = vm::sendSupportReply,
+                onCloseOrReopenTicket = vm::closeOrReopenSupportTicket,
+                onClearMessages = vm::clearActionMessages,
+                onClearDraft = vm::clearSupportDraft,
                 onOpenAiAdvisor = { navController.navigateSingleTop(Routes.aiAdvisor(null), isAuthorized) },
                 onBack = { navController.popBackSafely() },
             )
@@ -175,6 +189,8 @@ internal fun NavGraphBuilder.registerSecondaryDestinations(
                 onProcessWithdrawal = vm::adminProcessWithdrawal,
                 onProcessFractional = vm::adminConfirmOrRejectFractional,
                 onUpdatePricing = vm::adminUpdatePricingConfig,
+                onSelectSupportTicket = vm::selectSupportTicket,
+                onRespondSupportTicket = vm::adminRespondSupportTicket,
                 onClearMessages = vm::clearActionMessages,
                 onOpenPendingApprovalScreen = { navController.navigateSingleTop(Routes.ADMIN_APPROVAL, isAuthorized) },
             )
@@ -306,6 +322,11 @@ internal fun NavGraphBuilder.registerSecondaryDestinations(
                 onOpenCalculator = { navController.navigateSingleTop(Routes.GOLD_CALCULATOR, isAuthorized) },
                 onOpenMarketNews = { navController.navigateSingleTop(Routes.MARKET_NEWS, isAuthorized) },
                 onBack = { navController.popBackSafely() },
+                onCreateMultiAlert = vm::createPriceAlertRule,
+                onToggleMultiAlert = vm::togglePriceAlertRule,
+                onRearmMultiAlert = vm::rearmPriceAlertRule,
+                onDeleteMultiAlert = vm::deletePriceAlertRule,
+                onCheckAlertsNow = vm::checkPreciousMetalAlertsNow,
             )
         }
     }
@@ -632,6 +653,14 @@ internal fun NavGraphBuilder.registerSecondaryDestinations(
                 onBack = { navController.popBackSafely() },
                 onStartVerifyPickup = { navController.navigateSingleTop(Routes.verifyPickup(order.id), isAuthorized) },
                 onReportIssue = { navController.navigateSingleTop(Routes.reportIssue(order.id), isAuthorized) },
+                onContactSupport = {
+                    vm.prepareSupportDraft(
+                        orderId = order.id,
+                        category = com.example.model.SupportCategory.ORDERS_ESCROW,
+                        subject = "استفسار حول الطلب ${order.id}",
+                    )
+                    navController.navigateSingleTop(Routes.SUPPORT, isAuthorized)
+                },
             )
         }
     }

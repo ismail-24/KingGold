@@ -167,6 +167,14 @@ object InvestmentAccountCodec {
         }
         root.put("transactions", txArr)
 
+        val targetsObj = JSONObject()
+        data.targetAssetAllocations.forEach { (assetId, pct) ->
+            if (assetId.isNotBlank() && pct.isFinite() && pct >= 0.0) {
+                targetsObj.put(assetId, pct)
+            }
+        }
+        root.put("targetAssetAllocations", targetsObj)
+
         return root.toString()
     }
 
@@ -265,6 +273,18 @@ object InvestmentAccountCodec {
                 }
             }
 
+            val targets = buildMap {
+                val obj = root.optJSONObject("targetAssetAllocations") ?: return@buildMap
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val value = obj.optDouble(key, Double.NaN)
+                    if (key.isNotBlank() && value.isFinite() && value >= 0.0) {
+                        put(key, value)
+                    }
+                }
+            }
+
             InvestmentAccountData(
                 virtualCashEgp = cash,
                 reservedCashEgp = reserved,
@@ -273,6 +293,7 @@ object InvestmentAccountCodec {
                 transactions = transactions,
                 watchlistIds = watchlist,
                 settings = settings,
+                targetAssetAllocations = targets,
             )
         } catch (_: Exception) {
             null

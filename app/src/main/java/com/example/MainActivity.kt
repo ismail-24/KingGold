@@ -26,6 +26,8 @@ import com.example.data.DataStoreInvestmentStore
 import com.example.data.DataStoreSearchHistoryStore
 import com.example.data.remote.FirestoreKingGoldRepository
 import com.example.data.remote.FirestoreMarketplaceRepository
+import com.example.data.remote.FirestorePriceAlertRepository
+import com.example.data.remote.FirestoreSupportRepository
 import com.example.data.remote.FirestoreVaultRepository
 import com.example.firebase.configureAppCheck
 import com.example.notifications.GoldPriceNotificationHelper
@@ -202,6 +204,15 @@ private fun rememberUserSessionViewModels(
                             GoldPriceAppWidgetProvider.syncFromPrices(app, syncedPrices, feedStatus)
                         },
                         searchHistoryStore = DataStoreSearchHistoryStore(app),
+                        supportRepository = FirestoreSupportRepository(db, auth),
+                        priceAlertRepository = FirestorePriceAlertRepository(db, auth),
+                        onMultiMetalAlertTriggered = { rule, currentPriceEgp ->
+                            GoldPriceNotificationHelper.showPreciousMetalTargetAlert(
+                                context = app,
+                                rule = rule,
+                                currentPriceEgp = currentPriceEgp,
+                            )
+                        },
                     )
                 }
             },

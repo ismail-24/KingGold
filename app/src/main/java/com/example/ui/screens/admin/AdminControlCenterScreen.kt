@@ -62,11 +62,18 @@ import com.example.model.MoneyUtils
 import com.example.model.PlatformPricingConfig
 import com.example.model.SellGoldRequest
 import com.example.model.SellRequestStatus
+import com.example.model.SupportMessage
+import com.example.model.SupportTicket
+import com.example.model.SupportTicketStatus
 import com.example.model.WithdrawalRequest
 import com.example.model.WithdrawalStatus
 import com.example.ui.state.KingGoldUiState
 import com.example.ui.theme.AppColors
 import com.example.ui.theme.AppText
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,12 +89,15 @@ fun AdminControlCenterScreen(
     onProcessWithdrawal: (WithdrawalRequest, WithdrawalStatus, String) -> Unit,
     onProcessFractional: (FractionalGoldOrder, Boolean) -> Unit,
     onUpdatePricing: (PlatformPricingConfig) -> Unit,
+    onSelectSupportTicket: (SupportTicket?) -> Unit = {},
+    onRespondSupportTicket: (SupportTicket, String, SupportTicketStatus, String, () -> Unit) -> Unit = { _, _, _, _, _ -> },
     onClearMessages: () -> Unit,
     onOpenPendingApprovalScreen: (() -> Unit)? = null,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var inspectingMerchant by remember { mutableStateOf<MerchantStore?>(null) }
     var evaluatingSellRequest by remember { mutableStateOf<SellGoldRequest?>(null) }
+    var triagingSupportTicket by remember { mutableStateOf<SupportTicket?>(null) }
 
     Scaffold(
         containerColor = AppColors.Parchment,
@@ -137,6 +147,12 @@ fun AdminControlCenterScreen(
                 Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("شراء الذهب ($pendingSells)") })
                 Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("المالية ($pendingFin)") })
                 Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("الأسعار والسجل") })
+                Tab(
+                    selected = selectedTab == 5,
+                    onClick = { selectedTab = 5 },
+                    modifier = Modifier.testTag("admin_tab_support"),
+                    text = { Text("خدمة العملاء (${uiState.openSupportTicketsAdminCount})") },
+                )
             }
 
             if (uiState.actionBannerMessage != null || uiState.actionErrorMessage != null) {
@@ -338,7 +354,7 @@ fun AdminControlCenterScreen(
                         }
                     }
 
-                    else -> {
+                    4 -> {
                         item {
                             PricingEditorCard(
                                 uiState = uiState,
@@ -348,6 +364,38 @@ fun AdminControlCenterScreen(
                         item { Text("سجل تدقيق المنصة (${uiState.auditLogsAdmin.size})", style = AppText.display.copy(fontSize = 16.sp)) }
                         items(uiState.auditLogsAdmin.take(30), key = { it.id }) { log ->
                             AdminRowCard(title = log.action, badge = log.actorRole, subtitle = log.details)
+                        }
+                    }
+
+                    else -> {
+                        if (uiState.allSupportTicketsAdmin.isEmpty()) {
+                            item { EmptyAdminNotice("لا توجد تذاكر خدمة عملاء حالياً.") }
+                        } else {
+                            items(uiState.allSupportTicketsAdmin, key = { "sup_${it.id}" }) { ticket ->
+                                AdminRowCard(
+                                    title = "${ticket.ticketRef} · ${ticket.subject}",
+                                    badge = ticket.status.arabicLabel,
+                                    subtitle = buildString {
+                                        append("${ticket.userName} (${ticket.userEmail.ifBlank { ticket.userId }})")
+                                        append(" · ${ticket.category.arabicLabel}")
+                                        if (!ticket.relatedOrderId.isNullOrBlank()) {
+                                            append(" · طلب ${ticket.relatedOrderId}")
+                                        }
+                                        append("\n${ticket.lastMessagePreview}")
+                                    },
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            onSelectSupportTicket(ticket)
+                                            triagingSupportTicket = ticket
+                                        },
+                                        modifier = Modifier.testTag("admin_triage_support_${ticket.id}"),
+                                        colors = ButtonDefaults.buttonColors(containerColor = AppColors.Ink),
+                                    ) {
+                                        Text("فتح المحادثة والرد", color = AppColors.BrassLight, fontSize = 12.sp)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -383,6 +431,121 @@ fun AdminControlCenterScreen(
             },
         )
     }
+
+    triagingSupportTicket?.let { ticket ->
+        AdminSupportTriageDialog(
+            ticket = ticket,
+            messages = if (uiState.selectedSupportTicketId == ticket.id) uiState.selectedTicketMessages else emptyList(),
+            isBusy = uiState.isActionBusy,
+            onDismiss = {
+                onSelectSupportTicket(null)
+                triagingSupportTicket = null
+            },
+            onSubmit = { reply, status, note ->
+                onRespondSupportTicket(ticket, reply, status, note) {
+                    onSelectSupportTicket(null)
+                    triagingSupportTicket = null
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AdminSupportTriageDialog(
+    ticket: SupportTicket,
+    messages: List<SupportMessage>,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (replyBody: String, nextStatus: SupportTicketStatus, resolutionNote: String) -> Unit,
+) {
+    var replyBody by remember(ticket.id) { mutableStateOf("") }
+    var resolutionNote by remember(ticket.id) { mutableStateOf(ticket.resolutionNote.orEmpty()) }
+    var nextStatus by remember(ticket.id) {
+        mutableStateOf(
+            if (ticket.status == SupportTicketStatus.OPEN) SupportTicketStatus.IN_PROGRESS else ticket.status,
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Parchment,
+        title = {
+            Text(
+                text = "معالجة تذكرة ${ticket.ticketRef}",
+                style = AppText.display.copy(fontSize = 18.sp),
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = ticket.subject,
+                    style = AppText.body.copy(fontWeight = FontWeight.ExtraBold, fontSize = 14.sp),
+                )
+                Text(
+                    text = ticket.description,
+                    style = AppText.body.copy(color = AppColors.Muted, fontSize = 12.sp),
+                )
+                if (messages.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        messages.takeLast(4).forEach { msg ->
+                            Text(
+                                text = "• ${msg.senderRole.arabicLabel}: ${msg.body}",
+                                style = AppText.body.copy(fontSize = 11.5.sp),
+                            )
+                        }
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SupportTicketStatus.entries.forEach { st ->
+                        FilterChip(
+                            selected = nextStatus == st,
+                            onClick = { nextStatus = st },
+                            label = { Text(st.arabicLabel, fontSize = 11.sp) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = replyBody,
+                    onValueChange = { replyBody = it },
+                    label = { Text("رد رسمي للعميل (اختياري)") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_support_reply_input"),
+                )
+                OutlinedTextField(
+                    value = resolutionNote,
+                    onValueChange = { resolutionNote = it },
+                    label = { Text("ملاحظة الحل / التوثيق (اختياري)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_support_note_input"),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSubmit(replyBody, nextStatus, resolutionNote) },
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Brass),
+                modifier = Modifier.testTag("admin_support_submit_button"),
+            ) {
+                Text("حفظ وإرسال", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("إغلاق", style = AppText.body.copy(color = AppColors.Ink))
+            }
+        },
+    )
 }
 
 @Composable
