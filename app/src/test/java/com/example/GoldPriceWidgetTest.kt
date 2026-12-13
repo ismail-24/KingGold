@@ -9,10 +9,13 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.GlobalGoldFeedResult
 import com.example.data.GlobalGoldPriceService
@@ -228,7 +231,9 @@ class GoldPriceWidgetTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("home_widget_promo_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasScrollToNodeAction())
+            .performScrollToNode(hasTestTag("home_widget_promo_card"))
+        composeRule.onNodeWithTag("home_widget_promo_card").assertIsDisplayed()
         composeRule.onNodeWithTag("sync_gold_widget_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 

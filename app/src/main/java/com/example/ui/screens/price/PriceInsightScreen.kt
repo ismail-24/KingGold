@@ -746,7 +746,7 @@ fun PriceInsightScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "افتح حاسبة ومحول الذهب المباشر",
+                                text = "افتح حاسبة الذهب الكسر والنقاء والمحول",
                                 style = AppText.body.copy(
                                     color = AppColors.Ink,
                                     fontWeight = FontWeight.Bold,

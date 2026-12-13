@@ -363,6 +363,10 @@ internal fun NavGraphBuilder.registerSecondaryDestinations(
                 onOpenPriceInsight = { navController.navigateSingleTop(Routes.PRICE_INSIGHT, isAuthorized) },
                 onRefreshPrices = vm::refreshGlobalGoldPrices,
                 onOpenAiAdvisor = { prompt -> navController.navigateSingleTop(Routes.aiAdvisor(prompt), isAuthorized) },
+                onOpenSellGold = {
+                    vm.clearActionMessages()
+                    navController.navigateToHomeTab(HomeTab.SELL_GOLD, isAuthenticated = isAuthorized, clearBackToHome = true)
+                },
             )
         }
     }

@@ -120,7 +120,14 @@ fun calculateGoldMarketValue(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+enum class GoldCalculatorMode(val label: String) {
+    ALL("الكل (شامل)"),
+    SCRAP("الذهب الكسر"),
+    PURITY("النقاء والأوزان"),
+    RETAIL_FX("الشراء والعملات"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun GoldCalculatorScreen(
     uiState: KingGoldUiState,
@@ -128,9 +135,11 @@ fun GoldCalculatorScreen(
     onOpenPriceInsight: () -> Unit,
     onRefreshPrices: () -> Unit = {},
     onOpenAiAdvisor: ((String) -> Unit)? = null,
+    onOpenSellGold: (() -> Unit)? = null,
 ) {
     val usdToEgp = (uiState.goldFeedStatus as? GoldFeedStatus.Live)?.usdToEgpRate
         ?: DEFAULT_USD_TO_EGP_RATE
+    var selectedMode by rememberSaveable { mutableStateOf(GoldCalculatorMode.ALL) }
 
     Scaffold(
         containerColor = AppColors.Parchment,
@@ -138,7 +147,7 @@ fun GoldCalculatorScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "حاسبة ومحول الذهب المباشر",
+                        text = "حاسبة الذهب الكسر والنقاء",
                         style = AppText.display.copy(fontSize = 19.sp),
                     )
                 },
@@ -193,19 +202,72 @@ fun GoldCalculatorScreen(
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                GoldCalculatorCard(
-                    prices = uiState.prices,
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    GoldCalculatorMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = selectedMode == mode,
+                            onClick = { selectedMode = mode },
+                            modifier = Modifier.testTag("calculator_mode_chip_${mode.name.lowercase()}"),
+                            label = {
+                                Text(
+                                    text = mode.label,
+                                    style = AppText.body.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AppColors.Ink,
+                                selectedLabelColor = AppColors.BrassLight,
+                                containerColor = Color.White,
+                                labelColor = AppColors.Ink,
+                            ),
+                        )
+                    }
+                }
+
+                CalculatorLiveStatusBadge(
                     feedStatus = uiState.goldFeedStatus,
                     onRefreshPrices = onRefreshPrices,
-                    onOpenPriceInsight = onOpenPriceInsight,
-                    onOpenAiAdvisor = onOpenAiAdvisor,
+                    backgroundColor = Color.White,
+                    borderColor = AppColors.Line,
                 )
 
-                GoldCurrencyConverterCard(
-                    prices = uiState.prices,
-                    feedStatus = uiState.goldFeedStatus,
-                    onRefreshPrices = onRefreshPrices,
-                )
+                if (selectedMode == GoldCalculatorMode.ALL || selectedMode == GoldCalculatorMode.SCRAP) {
+                    ScrapGoldCalculatorCard(
+                        prices = uiState.prices,
+                        feedStatus = uiState.goldFeedStatus,
+                        onRefreshPrices = onRefreshPrices,
+                        onOpenSellGold = onOpenSellGold,
+                        onOpenAiAdvisor = onOpenAiAdvisor,
+                    )
+                }
+
+                if (selectedMode == GoldCalculatorMode.ALL || selectedMode == GoldCalculatorMode.PURITY) {
+                    PurityWeightCalculatorCard(
+                        prices = uiState.prices,
+                        feedStatus = uiState.goldFeedStatus,
+                    )
+                }
+
+                if (selectedMode == GoldCalculatorMode.ALL || selectedMode == GoldCalculatorMode.RETAIL_FX) {
+                    GoldCalculatorCard(
+                        prices = uiState.prices,
+                        feedStatus = uiState.goldFeedStatus,
+                        onRefreshPrices = onRefreshPrices,
+                        onOpenPriceInsight = onOpenPriceInsight,
+                        onOpenAiAdvisor = onOpenAiAdvisor,
+                        showStatusBadge = false,
+                    )
+
+                    GoldCurrencyConverterCard(
+                        prices = uiState.prices,
+                        feedStatus = uiState.goldFeedStatus,
+                        onRefreshPrices = onRefreshPrices,
+                    )
+                }
 
                 Card(
                     modifier = Modifier
@@ -245,7 +307,7 @@ fun GoldCalculatorScreen(
                         }
                         HorizontalDivider(color = AppColors.ParchmentDeep)
                         Text(
-                            text = "الجنيه الذهب يزن 8 جرام عيار 21، والأونصة العالمية 31.1 جرام عيار 24.",
+                            text = "الجنيه الذهب يزن 8 جرام عيار 21، والأونصة العالمية 31.1035 جرام عيار 24.",
                             style = AppText.body.copy(color = AppColors.Muted, fontSize = 12.sp),
                         )
                     }
@@ -264,6 +326,7 @@ fun GoldCalculatorCard(
     onRefreshPrices: (() -> Unit)? = null,
     onOpenPriceInsight: (() -> Unit)? = null,
     onOpenAiAdvisor: ((String) -> Unit)? = null,
+    showStatusBadge: Boolean = true,
 ) {
     var weightText by rememberSaveable { mutableStateOf("8") }
     var makingFeeText by rememberSaveable { mutableStateOf("0") }
@@ -336,64 +399,11 @@ fun GoldCalculatorCard(
                 }
             }
 
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("calculator_live_status_badge"),
-                shape = RoundedCornerShape(10.dp),
-                color = AppColors.Parchment,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        when (feedStatus) {
-                            is GoldFeedStatus.Loading -> CircularProgressIndicator(
-                                modifier = Modifier.size(12.dp),
-                                strokeWidth = 2.dp,
-                                color = AppColors.Brass,
-                            )
-                            is GoldFeedStatus.Live -> Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(AppColors.LiveDot),
-                            )
-                            is GoldFeedStatus.OfflineFallback -> Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(AppColors.Brass),
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = when (feedStatus) {
-                                is GoldFeedStatus.Live ->
-                                    "بيانات سوق مباشرة · الأونصة $${formatCurrency(feedStatus.usdPerOunce, 0)} · ${feedStatus.fetchedAtLabel}"
-                                is GoldFeedStatus.Loading -> "جاري تحديث أسعار الذهب المباشرة..."
-                                is GoldFeedStatus.OfflineFallback -> "تعمل الحاسبة بأحدث أسعار السوق المحفوظة"
-                            },
-                            style = AppText.body.copy(color = AppColors.Ink, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
-                        )
-                    }
-                    if (onRefreshPrices != null) {
-                        TextButton(onClick = onRefreshPrices) {
-                            Text(
-                                text = "تحديث",
-                                style = AppText.body.copy(
-                                    color = AppColors.Brass,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.5.sp,
-                                ),
-                            )
-                        }
-                    }
-                }
+            if (showStatusBadge) {
+                CalculatorLiveStatusBadge(
+                    feedStatus = feedStatus,
+                    onRefreshPrices = onRefreshPrices,
+                )
             }
 
             Text(
@@ -675,6 +685,75 @@ fun GoldCalculatorCard(
                     Text(
                         text = "عرض مؤشر الأسعار والتنبيهات المباشرة",
                         style = AppText.body.copy(color = AppColors.Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalculatorLiveStatusBadge(
+    feedStatus: GoldFeedStatus,
+    onRefreshPrices: (() -> Unit)?,
+    backgroundColor: Color = AppColors.Parchment,
+    borderColor: Color? = null,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("calculator_live_status_badge"),
+        shape = RoundedCornerShape(10.dp),
+        color = backgroundColor,
+        border = borderColor?.let { BorderStroke(1.dp, it) },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                when (feedStatus) {
+                    is GoldFeedStatus.Loading -> CircularProgressIndicator(
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 2.dp,
+                        color = AppColors.Brass,
+                    )
+                    is GoldFeedStatus.Live -> Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(AppColors.LiveDot),
+                    )
+                    is GoldFeedStatus.OfflineFallback -> Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(AppColors.Brass),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = when (feedStatus) {
+                        is GoldFeedStatus.Live ->
+                            "بيانات سوق مباشرة · الأونصة $${formatCurrency(feedStatus.usdPerOunce, 0)} · ${feedStatus.fetchedAtLabel}"
+                        is GoldFeedStatus.Loading -> "جاري تحديث أسعار الذهب المباشرة..."
+                        is GoldFeedStatus.OfflineFallback -> "تعمل الحاسبة بأحدث أسعار السوق المحفوظة"
+                    },
+                    style = AppText.body.copy(color = AppColors.Ink, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                )
+            }
+            if (onRefreshPrices != null) {
+                TextButton(onClick = onRefreshPrices) {
+                    Text(
+                        text = "تحديث",
+                        style = AppText.body.copy(
+                            color = AppColors.Brass,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp,
+                        ),
                     )
                 }
             }

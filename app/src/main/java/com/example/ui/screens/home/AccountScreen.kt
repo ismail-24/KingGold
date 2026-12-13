@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Fingerprint
@@ -80,6 +81,7 @@ fun AccountScreen(
     onOpenSupport: () -> Unit = {},
     onOpenKyc: () -> Unit,
     onOpenPriceAlerts: () -> Unit,
+    onOpenGoldCalculator: () -> Unit = {},
     onOpenInvestmentHub: () -> Unit = {},
     onSelectPaymentMethod: (String) -> Unit,
     onLogout: () -> Unit,
@@ -200,6 +202,16 @@ fun AccountScreen(
                     subtitle = "اعرض قطعك للتقييم الرسمي وسحب القيمة لمحفظتك (${uiState.sellRequests.size} طلب)",
                     onClick = onOpenSellGold,
                     modifier = Modifier.testTag("account_sell_gold_tile"),
+                )
+            }
+
+            item {
+                AccountMenuTile(
+                    icon = Icons.Outlined.Calculate,
+                    title = "حاسبة الذهب الكسر والنقاء",
+                    subtitle = "تقدير قيمة الذهب الكسر، نسبة النقاء، وتحويل الأوزان بالأسعار الفورية",
+                    onClick = onOpenGoldCalculator,
+                    modifier = Modifier.testTag("account_gold_calculator_tile"),
                 )
             }
 

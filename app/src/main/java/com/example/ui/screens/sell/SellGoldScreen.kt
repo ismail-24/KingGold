@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.Button
@@ -83,6 +84,7 @@ fun SellGoldScreen(
     onCancelRequest: (String) -> Unit,
     onAcceptOffer: (SellGoldRequest) -> Unit,
     onClearMessages: () -> Unit,
+    onOpenGoldCalculator: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -143,6 +145,27 @@ fun SellGoldScreen(
                         Text(
                             text = "المنصة هي المشتري المباشر لذهبك — يحدد فريق الفحص الوزن الفعلي وقيمة المصنعية المخصومة بشفافية تامة قبل موافقتك.",
                             style = AppText.body.copy(color = Color.White, fontSize = 12.sp),
+                        )
+                    }
+                }
+            }
+
+            if (onOpenGoldCalculator != null) {
+                item {
+                    OutlinedButton(
+                        onClick = onOpenGoldCalculator,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("sell_open_calculator_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, AppColors.Brass),
+                    ) {
+                        Icon(Icons.Outlined.Calculate, contentDescription = null, tint = AppColors.Brass, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "احسب قيمة الذهب الكسر والنقاء بالسعر الفوري أولاً",
+                            style = AppText.body.copy(color = AppColors.Ink, fontWeight = FontWeight.Bold, fontSize = 12.5.sp),
                         )
                     }
                 }

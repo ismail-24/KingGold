@@ -64,9 +64,9 @@ service cloud.firestore {
       allow delete: if false;
 
       match /history/{entryId} {
-        allow get: if isSignedIn() && configId == 'pricing' && isValidId(entryId);
-        allow list: if isSignedIn() && configId == 'pricing';
-        allow create: if isAdmin() && configId == 'pricing' && isValidId(entryId) && isValidPricingConfig(incoming());
+        allow get: if (request.auth != null) && configId == 'pricing' && isValidId(entryId);
+        allow list: if (request.auth != null) && configId == 'pricing';
+        allow create: if isAdmin() && configId == 'pricing' && isValidId(entryId) && isValidPricingConfig(request.resource.data);
         allow update, delete: if false;
       }
     }
@@ -113,32 +113,32 @@ service cloud.firestore {
 
       allow get: if isValidId(merchantId) && (
         isAdmin() ||
-        (isSignedIn() && (resource.data.status == 'APPROVED' || existing().ownerUid == request.auth.uid))
+        ((request.auth != null) && (resource.data.status == 'APPROVED' || resource.data.ownerUid == request.auth.uid))
       );
-      allow list: if isBootstrapAdmin() || (
-        isSignedIn() && (existing().status == 'APPROVED' || existing().ownerUid == request.auth.uid)
+      allow list: if isAdmin() || (
+        (request.auth != null) && (resource.data.status == 'APPROVED' || resource.data.ownerUid == request.auth.uid)
       );
-      allow create: if isSignedIn() &&
+      allow create: if (request.auth != null) &&
                        isValidId(merchantId) &&
-                       isValidMerchant(incoming()) &&
-                       incoming().ownerUid == request.auth.uid &&
-                       incoming().status == 'PENDING' &&
-                       incoming().prepaidMakingApproved == false &&
-                       incoming().prepaidMakingBudgetPiasters == 0 &&
-                       !('rejectionReason' in incoming());
-      allow update: if isSignedIn() &&
+                       isValidMerchant(request.resource.data) &&
+                       request.resource.data.ownerUid == request.auth.uid &&
+                       request.resource.data.status == 'PENDING' &&
+                       request.resource.data.prepaidMakingApproved == false &&
+                       request.resource.data.prepaidMakingBudgetPiasters == 0 &&
+                       !('rejectionReason' in request.resource.data);
+      allow update: if (request.auth != null) &&
                        isValidId(merchantId) &&
-                       isValidMerchant(incoming()) &&
-                       incoming().ownerUid == existing().ownerUid &&
-                       incoming().createdAt == existing().createdAt && (
+                       isValidMerchant(request.resource.data) &&
+                       request.resource.data.ownerUid == resource.data.ownerUid &&
+                       request.resource.data.createdAt == resource.data.createdAt && (
                          isAdmin() ||
                          (
-                           existing().ownerUid == request.auth.uid &&
-                           existing().status != 'SUSPENDED' &&
-                           incoming().status == existing().status &&
-                           incoming().prepaidMakingApproved == existing().prepaidMakingApproved &&
-                           incoming().prepaidMakingBudgetPiasters == existing().prepaidMakingBudgetPiasters &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
+                           resource.data.ownerUid == request.auth.uid &&
+                           resource.data.status != 'SUSPENDED' &&
+                           request.resource.data.status == resource.data.status &&
+                           request.resource.data.prepaidMakingApproved == resource.data.prepaidMakingApproved &&
+                           request.resource.data.prepaidMakingBudgetPiasters == resource.data.prepaidMakingBudgetPiasters &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                              'shopName', 'area', 'address', 'contactPhone', 'description',
                              'city', 'latitude', 'longitude', 'updatedAt'
                            ])
@@ -168,25 +168,25 @@ service cloud.firestore {
         }
 
         allow get: if isValidId(merchantId) && docId == 'kyc' && (
-          isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid)
+          isAdmin() || ((request.auth != null) && resource.data.ownerUid == request.auth.uid)
         );
         allow list: if false;
-        allow create: if isSignedIn() &&
+        allow create: if (request.auth != null) &&
                          isValidId(merchantId) &&
                          docId == 'kyc' &&
-                         isValidMerchantPrivateDocs(incoming()) &&
-                         incoming().ownerUid == request.auth.uid &&
+                         isValidMerchantPrivateDocs(request.resource.data) &&
+                         request.resource.data.ownerUid == request.auth.uid &&
                          get(/databases/$(database)/documents/merchants/$(merchantId)).data.ownerUid == request.auth.uid;
-        allow update: if isSignedIn() &&
+        allow update: if (request.auth != null) &&
                          isValidId(merchantId) &&
                          docId == 'kyc' &&
-                         isValidMerchantPrivateDocs(incoming()) &&
-                         incoming().ownerUid == existing().ownerUid &&
-                         incoming().createdAt == existing().createdAt && (
+                         isValidMerchantPrivateDocs(request.resource.data) &&
+                         request.resource.data.ownerUid == resource.data.ownerUid &&
+                         request.resource.data.createdAt == resource.data.createdAt && (
                            isAdmin() ||
                            (
-                             existing().ownerUid == request.auth.uid &&
-                             incoming().diff(existing()).affectedKeys().hasOnly([
+                             resource.data.ownerUid == request.auth.uid &&
+                             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                                'legalFullName', 'nationalIdNumber', 'commercialRegNumber',
                                'taxCardNumber', 'authorizationNotes', 'documentThumbnails', 'updatedAt'
                              ])
@@ -208,18 +208,18 @@ service cloud.firestore {
         }
 
         allow get: if isValidId(merchantId) && isValidId(logId) && (
-          isAdmin() || (isSignedIn() && existing().merchantOwnerUid == request.auth.uid)
+          isAdmin() || ((request.auth != null) && resource.data.merchantOwnerUid == request.auth.uid)
         );
-        allow list: if isBootstrapAdmin() || (isSignedIn() && existing().merchantOwnerUid == request.auth.uid);
-        allow create: if isSignedIn() &&
+        allow list: if isAdmin() || ((request.auth != null) && resource.data.merchantOwnerUid == request.auth.uid);
+        allow create: if (request.auth != null) &&
                          isValidId(merchantId) &&
                          isValidId(logId) &&
-                         isValidMerchantAuditLog(incoming()) && (
+                         isValidMerchantAuditLog(request.resource.data) && (
                            isAdmin() ||
                            (
-                             incoming().actorUid == request.auth.uid &&
-                             incoming().merchantOwnerUid == request.auth.uid &&
-                             incoming().action == 'SUBMITTED'
+                             request.resource.data.actorUid == request.auth.uid &&
+                             request.resource.data.merchantOwnerUid == request.auth.uid &&
+                             request.resource.data.action == 'SUBMITTED'
                            )
                          );
         allow update, delete: if false;
@@ -269,50 +269,50 @@ service cloud.firestore {
 
       allow get: if isValidId(productId) && (
         isAdmin() ||
-        (isSignedIn() && (existing().status == 'ACTIVE' || existing().ownerUid == request.auth.uid))
+        ((request.auth != null) && (resource.data.status == 'ACTIVE' || resource.data.ownerUid == request.auth.uid))
       );
-      allow list: if isBootstrapAdmin() || (
-        isSignedIn() && (existing().status == 'ACTIVE' || existing().ownerUid == request.auth.uid)
+      allow list: if isAdmin() || (
+        (request.auth != null) && (resource.data.status == 'ACTIVE' || resource.data.ownerUid == request.auth.uid)
       );
-      allow create: if isSignedIn() &&
+      allow create: if (request.auth != null) &&
                        isValidId(productId) &&
-                       isValidProduct(incoming()) && (
+                       isValidProduct(request.resource.data) && (
                          isAdmin() ||
                          (
-                           incoming().ownerUid == request.auth.uid &&
-                           incoming().status == 'PENDING_REVIEW' &&
-                           isApprovedMerchant(incoming().merchantId)
+                           request.resource.data.ownerUid == request.auth.uid &&
+                           request.resource.data.status == 'PENDING_REVIEW' &&
+                           isApprovedMerchant(request.resource.data.merchantId)
                          )
                        );
-      allow update: if isSignedIn() &&
+      allow update: if (request.auth != null) &&
                        isValidId(productId) &&
-                       isValidProduct(incoming()) &&
-                       incoming().merchantId == existing().merchantId &&
-                       incoming().ownerUid == existing().ownerUid &&
-                       incoming().createdAt == existing().createdAt && (
+                       isValidProduct(request.resource.data) &&
+                       request.resource.data.merchantId == resource.data.merchantId &&
+                       request.resource.data.ownerUid == resource.data.ownerUid &&
+                       request.resource.data.createdAt == resource.data.createdAt && (
                          isAdmin() ||
                          (
-                           existing().ownerUid == request.auth.uid &&
-                           isApprovedMerchant(existing().merchantId) &&
+                           resource.data.ownerUid == request.auth.uid &&
+                           isApprovedMerchant(resource.data.merchantId) &&
                            (
-                             incoming().status == existing().status ||
-                             (existing().status == 'ACTIVE' && incoming().status == 'PAUSED') ||
-                             (existing().status in ['PAUSED', 'REJECTED'] && incoming().status == 'PENDING_REVIEW')
+                             request.resource.data.status == resource.data.status ||
+                             (resource.data.status == 'ACTIVE' && request.resource.data.status == 'PAUSED') ||
+                             (resource.data.status in ['PAUSED', 'REJECTED'] && request.resource.data.status == 'PENDING_REVIEW')
                            ) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                              'name', 'description', 'category', 'karat', 'weightMg', 'weightGrams',
                              'sellingPricePiasters', 'stockQuantity', 'stamped', 'imageThumbnails',
                              'status', 'updatedAt'
                            ])
                          ) ||
                          (
-                           existing().status == 'ACTIVE' &&
-                           incoming().status == 'ACTIVE' &&
-                           incoming().stockQuantity >= 0 &&
-                           incoming().stockQuantity < existing().stockQuantity &&
-                           'lastOrderId' in incoming() &&
-                           existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/orders/$(incoming().lastOrderId)) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['stockQuantity', 'lastOrderId', 'updatedAt'])
+                           resource.data.status == 'ACTIVE' &&
+                           request.resource.data.status == 'ACTIVE' &&
+                           request.resource.data.stockQuantity >= 0 &&
+                           request.resource.data.stockQuantity < resource.data.stockQuantity &&
+                           'lastOrderId' in request.resource.data &&
+                           existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/orders/$(request.resource.data.lastOrderId)) &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stockQuantity', 'lastOrderId', 'updatedAt'])
                          )
                        );
       allow delete: if false;
@@ -342,37 +342,37 @@ service cloud.firestore {
 
       allow get: if isValidId(orderId) && (
         isAdmin() ||
-        (isSignedIn() && (existing().merchantOwnerUid == request.auth.uid || existing().buyerUid == request.auth.uid))
+        ((request.auth != null) && (resource.data.merchantOwnerUid == request.auth.uid || resource.data.buyerUid == request.auth.uid))
       );
-      allow list: if isBootstrapAdmin() || (isSignedIn() && existing().merchantOwnerUid == request.auth.uid);
-      allow create: if isSignedIn() &&
+      allow list: if isAdmin() || ((request.auth != null) && resource.data.merchantOwnerUid == request.auth.uid);
+      allow create: if (request.auth != null) &&
                        isValidId(orderId) &&
-                       isValidMerchantOrder(incoming()) &&
-                       incoming().buyerUid == request.auth.uid &&
-                       incoming().status in ['PAID', 'READY_FOR_PICKUP'] &&
+                       isValidMerchantOrder(request.resource.data) &&
+                       request.resource.data.buyerUid == request.auth.uid &&
+                       request.resource.data.status in ['PAID', 'READY_FOR_PICKUP'] &&
                        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/orders/$(orderId));
-      allow update: if isSignedIn() &&
+      allow update: if (request.auth != null) &&
                        isValidId(orderId) &&
-                       isValidMerchantOrder(incoming()) &&
-                       incoming().orderId == existing().orderId &&
-                       incoming().merchantId == existing().merchantId &&
-                       incoming().merchantOwnerUid == existing().merchantOwnerUid &&
-                       incoming().buyerUid == existing().buyerUid &&
-                       incoming().totalPiasters == existing().totalPiasters &&
-                       incoming().createdAt == existing().createdAt && (
+                       isValidMerchantOrder(request.resource.data) &&
+                       request.resource.data.orderId == resource.data.orderId &&
+                       request.resource.data.merchantId == resource.data.merchantId &&
+                       request.resource.data.merchantOwnerUid == resource.data.merchantOwnerUid &&
+                       request.resource.data.buyerUid == resource.data.buyerUid &&
+                       request.resource.data.totalPiasters == resource.data.totalPiasters &&
+                       request.resource.data.createdAt == resource.data.createdAt && (
                          isAdmin() ||
                          (
-                           existing().merchantOwnerUid == request.auth.uid &&
-                           existing().status in ['PAID', 'PREPARING'] &&
-                           incoming().status in ['PREPARING', 'READY_FOR_PICKUP'] &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                           resource.data.merchantOwnerUid == request.auth.uid &&
+                           resource.data.status in ['PAID', 'PREPARING'] &&
+                           request.resource.data.status in ['PREPARING', 'READY_FOR_PICKUP'] &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
                          ) ||
                          (
-                           existing().buyerUid == request.auth.uid &&
-                           existing().status != 'COMPLETED' &&
-                           existing().status != 'DISPUTED' &&
-                           incoming().status in ['COMPLETED', 'DISPUTED'] &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                           resource.data.buyerUid == request.auth.uid &&
+                           resource.data.status != 'COMPLETED' &&
+                           resource.data.status != 'DISPUTED' &&
+                           request.resource.data.status in ['COMPLETED', 'DISPUTED'] &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
                          )
                        );
       allow delete: if false;
@@ -420,42 +420,42 @@ service cloud.firestore {
       }
 
       allow get: if isValidId(requestId) && (
-        isAdmin() || (isSignedIn() && existing().customerUid == request.auth.uid)
+        isAdmin() || ((request.auth != null) && resource.data.customerUid == request.auth.uid)
       );
-      allow list: if isBootstrapAdmin() || (isSignedIn() && existing().customerUid == request.auth.uid);
-      allow create: if isSignedIn() &&
+      allow list: if isAdmin() || ((request.auth != null) && resource.data.customerUid == request.auth.uid);
+      allow create: if (request.auth != null) &&
                        isValidId(requestId) &&
-                       isValidSellRequest(incoming()) &&
-                       incoming().customerUid == request.auth.uid &&
-                       incoming().status == 'SUBMITTED' &&
-                       incoming().verifiedWeightMg == 0 &&
-                       incoming().evaluatedGoldValuePiasters == 0 &&
-                       incoming().makingChargeDeductionPiasters == 0 &&
-                       incoming().finalOfferPiasters == 0;
-      allow update: if isSignedIn() &&
+                       isValidSellRequest(request.resource.data) &&
+                       request.resource.data.customerUid == request.auth.uid &&
+                       request.resource.data.status == 'SUBMITTED' &&
+                       request.resource.data.verifiedWeightMg == 0 &&
+                       request.resource.data.evaluatedGoldValuePiasters == 0 &&
+                       request.resource.data.makingChargeDeductionPiasters == 0 &&
+                       request.resource.data.finalOfferPiasters == 0;
+      allow update: if (request.auth != null) &&
                        isValidId(requestId) &&
-                       isValidSellRequest(incoming()) &&
-                       incoming().customerUid == existing().customerUid &&
-                       incoming().createdAt == existing().createdAt && (
+                       isValidSellRequest(request.resource.data) &&
+                       request.resource.data.customerUid == resource.data.customerUid &&
+                       request.resource.data.createdAt == resource.data.createdAt && (
                          isAdmin() ||
                          (
-                           existing().customerUid == request.auth.uid &&
+                           resource.data.customerUid == request.auth.uid &&
                            (
                              (
-                               existing().status == 'SUBMITTED' &&
-                               incoming().status == 'CANCELLED' &&
-                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                               resource.data.status == 'SUBMITTED' &&
+                               request.resource.data.status == 'CANCELLED' &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
                              ) ||
                              (
-                               existing().status == 'OFFER_SENT' &&
-                               incoming().status == 'COMPLETED' &&
-                               'settlementTransactionId' in incoming() &&
-                               incoming().finalOfferPiasters == existing().finalOfferPiasters &&
-                               incoming().finalOfferPiasters > 0 &&
-                               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/ledger/$(incoming().settlementTransactionId)) &&
+                               resource.data.status == 'OFFER_SENT' &&
+                               request.resource.data.status == 'COMPLETED' &&
+                               'settlementTransactionId' in request.resource.data &&
+                               request.resource.data.finalOfferPiasters == resource.data.finalOfferPiasters &&
+                               request.resource.data.finalOfferPiasters > 0 &&
+                               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/ledger/$(request.resource.data.settlementTransactionId)) &&
                                existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wallet/summary) &&
-                               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wallet/summary).data.lastSettlementRef == incoming().settlementTransactionId &&
-                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'settlementTransactionId', 'updatedAt'])
+                               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wallet/summary).data.lastSettlementRef == request.resource.data.settlementTransactionId &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'settlementTransactionId', 'updatedAt'])
                              )
                            )
                          )
@@ -503,27 +503,27 @@ service cloud.firestore {
       }
 
       allow get: if isValidId(txId) && (
-        isAdmin() || (isSignedIn() && existing().customerUid == request.auth.uid)
+        isAdmin() || ((request.auth != null) && resource.data.customerUid == request.auth.uid)
       );
-      allow list: if isBootstrapAdmin() || (isSignedIn() && existing().customerUid == request.auth.uid);
-      allow create: if isSignedIn() &&
+      allow list: if isAdmin() || ((request.auth != null) && resource.data.customerUid == request.auth.uid);
+      allow create: if (request.auth != null) &&
                        isValidId(txId) &&
-                       isValidFractionalOrder(incoming()) &&
-                       incoming().customerUid == request.auth.uid &&
+                       isValidFractionalOrder(request.resource.data) &&
+                       request.resource.data.customerUid == request.auth.uid &&
                        matchesPlatformPricingOrFloor(
-                         incoming().karat,
-                         incoming().pricePerGramPiasters,
-                         incoming().weightMg,
-                         incoming().totalPiasters
+                         request.resource.data.karat,
+                         request.resource.data.pricePerGramPiasters,
+                         request.resource.data.weightMg,
+                         request.resource.data.totalPiasters
                        ) &&
                        (
-                         (incoming().paymentSource == 'CASH_WALLET' && incoming().status == 'CONFIRMED') ||
-                         (incoming().paymentSource == 'EXTERNAL_PENDING' && incoming().status == 'PENDING_PAYMENT')
+                         (request.resource.data.paymentSource == 'CASH_WALLET' && request.resource.data.status == 'CONFIRMED') ||
+                         (request.resource.data.paymentSource == 'EXTERNAL_PENDING' && request.resource.data.status == 'PENDING_PAYMENT')
                        ) &&
-                       existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/ledger/$(incoming().ledgerEntryId)) &&
+                       existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/ledger/$(request.resource.data.ledgerEntryId)) &&
                        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wallet/summary) &&
-                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wallet/summary).data.lastSettlementRef == incoming().ledgerEntryId;
-      allow update: if isAdmin() && isValidId(txId) && isValidFractionalOrder(incoming());
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wallet/summary).data.lastSettlementRef == request.resource.data.ledgerEntryId;
+      allow update: if isAdmin() && isValidId(txId) && isValidFractionalOrder(request.resource.data);
       allow delete: if false;
     }
 
@@ -556,23 +556,23 @@ service cloud.firestore {
       }
 
       allow get: if isValidId(requestId) && (
-        isAdmin() || (isSignedIn() && existing().customerUid == request.auth.uid)
+        isAdmin() || ((request.auth != null) && resource.data.customerUid == request.auth.uid)
       );
-      allow list: if isBootstrapAdmin() || (isSignedIn() && existing().customerUid == request.auth.uid);
-      allow create: if isSignedIn() &&
+      allow list: if isAdmin() || ((request.auth != null) && resource.data.customerUid == request.auth.uid);
+      allow create: if (request.auth != null) &&
                        isValidId(requestId) &&
-                       isValidWithdrawalRequest(incoming()) &&
-                       incoming().customerUid == request.auth.uid &&
-                       incoming().amountMg >= 1000 &&
-                       incoming().status == 'PENDING' &&
-                       !('adminUid' in incoming()) &&
-                       existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/ledger/$(incoming().ledgerEntryId)) &&
+                       isValidWithdrawalRequest(request.resource.data) &&
+                       request.resource.data.customerUid == request.auth.uid &&
+                       request.resource.data.amountMg >= 1000 &&
+                       request.resource.data.status == 'PENDING' &&
+                       !('adminUid' in request.resource.data) &&
+                       existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/ledger/$(request.resource.data.ledgerEntryId)) &&
                        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wallet/summary) &&
-                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wallet/summary).data.lastSettlementRef == incoming().ledgerEntryId;
-      allow update: if isAdmin() && isValidId(requestId) && isValidWithdrawalRequest(incoming()) &&
-                       incoming().customerUid == existing().customerUid &&
-                       incoming().amountMg == existing().amountMg &&
-                       incoming().createdAt == existing().createdAt;
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wallet/summary).data.lastSettlementRef == request.resource.data.ledgerEntryId;
+      allow update: if isAdmin() && isValidId(requestId) && isValidWithdrawalRequest(request.resource.data) &&
+                       request.resource.data.customerUid == resource.data.customerUid &&
+                       request.resource.data.amountMg == resource.data.amountMg &&
+                       request.resource.data.createdAt == resource.data.createdAt;
       allow delete: if false;
     }
 
@@ -601,22 +601,22 @@ service cloud.firestore {
       }
 
       allow get: if isValidId(requestId) && (
-        isAdmin() || (isSignedIn() && existing().customerUid == request.auth.uid)
+        isAdmin() || ((request.auth != null) && resource.data.customerUid == request.auth.uid)
       );
-      allow list: if isBootstrapAdmin() || (isSignedIn() && existing().customerUid == request.auth.uid);
-      allow create: if isSignedIn() &&
+      allow list: if isAdmin() || ((request.auth != null) && resource.data.customerUid == request.auth.uid);
+      allow create: if (request.auth != null) &&
                        isValidId(requestId) &&
-                       isValidDepositRequest(incoming()) &&
-                       incoming().customerUid == request.auth.uid &&
-                       incoming().status == 'PENDING' &&
-                       !('adminUid' in incoming()) &&
-                       existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/ledger/$(incoming().ledgerEntryId)) &&
+                       isValidDepositRequest(request.resource.data) &&
+                       request.resource.data.customerUid == request.auth.uid &&
+                       request.resource.data.status == 'PENDING' &&
+                       !('adminUid' in request.resource.data) &&
+                       existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/ledger/$(request.resource.data.ledgerEntryId)) &&
                        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wallet/summary) &&
-                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wallet/summary).data.lastSettlementRef == incoming().ledgerEntryId;
-      allow update: if isAdmin() && isValidId(requestId) && isValidDepositRequest(incoming()) &&
-                       incoming().customerUid == existing().customerUid &&
-                       incoming().amountPiasters == existing().amountPiasters &&
-                       incoming().createdAt == existing().createdAt;
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wallet/summary).data.lastSettlementRef == request.resource.data.ledgerEntryId;
+      allow update: if isAdmin() && isValidId(requestId) && isValidDepositRequest(request.resource.data) &&
+                       request.resource.data.customerUid == resource.data.customerUid &&
+                       request.resource.data.amountPiasters == resource.data.amountPiasters &&
+                       request.resource.data.createdAt == resource.data.createdAt;
       allow delete: if false;
     }
 
@@ -633,12 +633,12 @@ service cloud.firestore {
       }
 
       allow get: if isAdmin() && isValidId(logId);
-      allow list: if isBootstrapAdmin();
-      allow create: if isSignedIn() &&
+      allow list: if isAdmin();
+      allow create: if (request.auth != null) &&
                        isValidId(logId) &&
-                       isValidAuditLog(incoming()) && (
+                       isValidAuditLog(request.resource.data) && (
                          isAdmin() ||
-                         (incoming().actorUid == request.auth.uid && incoming().actorRole in ['CUSTOMER', 'MERCHANT'])
+                         (request.resource.data.actorUid == request.auth.uid && request.resource.data.actorRole in ['CUSTOMER', 'MERCHANT'])
                        );
       allow update, delete: if false;
     }
@@ -678,46 +678,46 @@ service cloud.firestore {
       }
 
       allow get: if ((request.auth != null && request.auth.uid == userId) || isAdmin()) && isValidId(orderId);
-      allow list: if isOwner(userId) || isBootstrapAdmin();
+      allow list: if (request.auth != null && request.auth.uid == userId) || isAdmin();
 
-      allow create: if isOwner(userId) &&
+      allow create: if (request.auth != null && request.auth.uid == userId) &&
                        isValidId(orderId) &&
-                       isValidOrderRecord(incoming()) &&
-                       incoming().status in ['PAID', 'PREPARING', 'READY_FOR_PICKUP', 'COMPLETED'] &&
-                       !('disputeReason' in incoming());
+                       isValidOrderRecord(request.resource.data) &&
+                       request.resource.data.status in ['PAID', 'PREPARING', 'READY_FOR_PICKUP', 'COMPLETED'] &&
+                       !('disputeReason' in request.resource.data);
 
-      allow update: if (isOwner(userId) || isAdmin()) &&
+      allow update: if ((request.auth != null && request.auth.uid == userId) || isAdmin()) &&
                        isValidId(orderId) &&
-                       isValidOrderRecord(incoming()) &&
-                       incoming().userId == existing().userId &&
-                       incoming().shopId == existing().shopId &&
-                       incoming().shopName == existing().shopName &&
-                       incoming().items == existing().items &&
-                       incoming().goldValue == existing().goldValue &&
-                       incoming().makingFee == existing().makingFee &&
-                       incoming().serviceFee == existing().serviceFee &&
-                       incoming().pickupWindow == existing().pickupWindow &&
-                       incoming().createdAt == existing().createdAt && (
+                       isValidOrderRecord(request.resource.data) &&
+                       request.resource.data.userId == resource.data.userId &&
+                       request.resource.data.shopId == resource.data.shopId &&
+                       request.resource.data.shopName == resource.data.shopName &&
+                       request.resource.data.items == resource.data.items &&
+                       request.resource.data.goldValue == resource.data.goldValue &&
+                       request.resource.data.makingFee == resource.data.makingFee &&
+                       request.resource.data.serviceFee == resource.data.serviceFee &&
+                       request.resource.data.pickupWindow == resource.data.pickupWindow &&
+                       request.resource.data.createdAt == resource.data.createdAt && (
                          isAdmin() ||
                          (
-                           existing().status != 'DISPUTED' && (
+                           resource.data.status != 'DISPUTED' && (
                              (
-                               existing().status != 'COMPLETED' &&
-                               incoming().status == 'COMPLETED' &&
-                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                               resource.data.status != 'COMPLETED' &&
+                               request.resource.data.status == 'COMPLETED' &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
                              ) ||
                              (
-                               existing().status == 'COMPLETED' &&
-                               !('ratingGiven' in existing()) &&
-                               incoming().status == 'COMPLETED' &&
-                               'ratingGiven' in incoming() &&
-                               incoming().diff(existing()).affectedKeys().hasOnly(['ratingGiven', 'updatedAt'])
+                               resource.data.status == 'COMPLETED' &&
+                               !('ratingGiven' in resource.data) &&
+                               request.resource.data.status == 'COMPLETED' &&
+                               'ratingGiven' in request.resource.data &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ratingGiven', 'updatedAt'])
                              ) ||
                              (
-                               existing().status != 'COMPLETED' &&
-                               incoming().status == 'DISPUTED' &&
-                               'disputeReason' in incoming() &&
-                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'disputeReason', 'updatedAt'])
+                               resource.data.status != 'COMPLETED' &&
+                               request.resource.data.status == 'DISPUTED' &&
+                               'disputeReason' in request.resource.data &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'disputeReason', 'updatedAt'])
                              )
                            )
                          )
@@ -760,21 +760,21 @@ service cloud.firestore {
                data.updatedAt is timestamp && data.updatedAt <= request.time;
       }
 
-      allow get: if (isOwner(userId) || isAdmin()) && isValidId(prefId) && prefId == 'settings';
-      allow list: if isOwner(userId) || isBootstrapAdmin();
+      allow get: if ((request.auth != null && request.auth.uid == userId) || isAdmin()) && isValidId(prefId) && prefId == 'settings';
+      allow list: if (request.auth != null && request.auth.uid == userId) || isAdmin();
 
-      allow create: if isOwner(userId) &&
+      allow create: if (request.auth != null && request.auth.uid == userId) &&
                        isValidId(prefId) &&
                        prefId == 'settings' &&
-                       isValidUserPreferences(incoming());
+                       isValidUserPreferences(request.resource.data);
 
-      allow update: if isOwner(userId) &&
+      allow update: if (request.auth != null && request.auth.uid == userId) &&
                        isValidId(prefId) &&
                        prefId == 'settings' &&
-                       isValidUserPreferences(incoming()) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
+                       isValidUserPreferences(request.resource.data) &&
+                       request.resource.data.userId == resource.data.userId &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                          'kycFrontDone', 'kycBackDone', 'kycSelfieDone',
                          'kycStatus', 'selectedPaymentMethodId',
                          'priceAlertEnabled', 'priceAlertAbove', 'priceAlertKarat', 'priceAlertTarget',
@@ -807,13 +807,13 @@ service cloud.firestore {
                data.updatedAt is timestamp && data.updatedAt <= request.time;
       }
 
-      allow get: if isOwner(userId) && cartId == 'current';
-      allow list: if isOwner(userId);
-      allow create: if isOwner(userId) && cartId == 'current' && isValidUserCart(incoming());
-      allow update: if isOwner(userId) && cartId == 'current' && isValidUserCart(incoming()) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt;
-      allow delete: if isOwner(userId) && cartId == 'current';
+      allow get: if (request.auth != null && request.auth.uid == userId) && cartId == 'current';
+      allow list: if (request.auth != null && request.auth.uid == userId);
+      allow create: if (request.auth != null && request.auth.uid == userId) && cartId == 'current' && isValidUserCart(request.resource.data);
+      allow update: if (request.auth != null && request.auth.uid == userId) && cartId == 'current' && isValidUserCart(request.resource.data) &&
+                       request.resource.data.userId == resource.data.userId &&
+                       request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if (request.auth != null && request.auth.uid == userId) && cartId == 'current';
     }
 
     match /users/{userId}/price_alerts/{alertId} {
@@ -846,23 +846,23 @@ service cloud.firestore {
                data.updatedAt is timestamp && data.updatedAt <= request.time;
       }
 
-      allow get: if (isOwner(userId) || isAdmin()) && isValidId(alertId);
-      allow list: if isOwner(userId) || isBootstrapAdmin();
-      allow create: if isOwner(userId) &&
+      allow get: if ((request.auth != null && request.auth.uid == userId) || isAdmin()) && isValidId(alertId);
+      allow list: if (request.auth != null && request.auth.uid == userId) || isAdmin();
+      allow create: if (request.auth != null && request.auth.uid == userId) &&
                        isValidId(alertId) &&
-                       isValidPriceAlertRule(incoming());
-      allow update: if isOwner(userId) &&
+                       isValidPriceAlertRule(request.resource.data);
+      allow update: if (request.auth != null && request.auth.uid == userId) &&
                        isValidId(alertId) &&
-                       isValidPriceAlertRule(incoming()) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
+                       isValidPriceAlertRule(request.resource.data) &&
+                       request.resource.data.userId == resource.data.userId &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                          'metal', 'intent', 'targetPriceEgp', 'enabled',
                          'repeatAfterRearm', 'wasTriggered',
                          'lastTriggeredPriceEgp', 'lastTriggeredAtMs',
                          'note', 'updatedAt'
                        ]);
-      allow delete: if isOwner(userId) && isValidId(alertId);
+      allow delete: if (request.auth != null && request.auth.uid == userId) && isValidId(alertId);
     }
 
     match /users/{userId}/wallet/{walletId} {
@@ -1037,37 +1037,37 @@ service cloud.firestore {
                 next.cashTotalDebitedPiasters == prev.cashTotalDebitedPiasters);
       }
 
-      allow get: if walletId == 'summary' && (isOwner(userId) || isAdmin());
+      allow get: if walletId == 'summary' && ((request.auth != null && request.auth.uid == userId) || isAdmin());
       allow list: if false;
-      allow create: if isOwner(userId) &&
+      allow create: if (request.auth != null && request.auth.uid == userId) &&
                        walletId == 'summary' &&
-                       isValidWallet(incoming()) &&
-                       incoming().cashAvailablePiasters == 0 &&
-                       incoming().cashPendingPiasters == 0 &&
-                       incoming().cashTotalCreditedPiasters == 0 &&
-                       incoming().cashTotalDebitedPiasters == 0 &&
-                       incoming().goldConfirmedMg == 0 &&
-                       incoming().goldReservedMg == 0 &&
-                       incoming().goldPendingMg == 0 &&
-                       incoming().gold24kMg == 0 &&
-                       incoming().gold21kMg == 0 &&
-                       incoming().gold18kMg == 0 &&
-                       incoming().totalInvestedPiasters == 0;
+                       isValidWallet(request.resource.data) &&
+                       request.resource.data.cashAvailablePiasters == 0 &&
+                       request.resource.data.cashPendingPiasters == 0 &&
+                       request.resource.data.cashTotalCreditedPiasters == 0 &&
+                       request.resource.data.cashTotalDebitedPiasters == 0 &&
+                       request.resource.data.goldConfirmedMg == 0 &&
+                       request.resource.data.goldReservedMg == 0 &&
+                       request.resource.data.goldPendingMg == 0 &&
+                       request.resource.data.gold24kMg == 0 &&
+                       request.resource.data.gold21kMg == 0 &&
+                       request.resource.data.gold18kMg == 0 &&
+                       request.resource.data.totalInvestedPiasters == 0;
       allow update: if walletId == 'summary' &&
-                       isValidWallet(incoming()) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt && (
+                       isValidWallet(request.resource.data) &&
+                       request.resource.data.userId == resource.data.userId &&
+                       request.resource.data.createdAt == resource.data.createdAt && (
                          isAdmin() ||
                          (
-                           isOwner(userId) &&
-                           incoming().lastSettlementRef is string &&
-                           isValidId(incoming().lastSettlementRef) &&
-                           incoming().lastSettlementRef != existing().lastSettlementRef &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/ledger/$(incoming().lastSettlementRef)) &&
+                           (request.auth != null && request.auth.uid == userId) &&
+                           request.resource.data.lastSettlementRef is string &&
+                           isValidId(request.resource.data.lastSettlementRef) &&
+                           request.resource.data.lastSettlementRef != resource.data.lastSettlementRef &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/ledger/$(request.resource.data.lastSettlementRef)) &&
                            isValidUserWalletTransition(
-                             existing(),
-                             incoming(),
-                             getAfter(/databases/$(database)/documents/users/$(userId)/ledger/$(incoming().lastSettlementRef)).data
+                             resource.data,
+                             request.resource.data,
+                             getAfter(/databases/$(database)/documents/users/$(userId)/ledger/$(request.resource.data.lastSettlementRef)).data
                            )
                          )
                        );
@@ -1108,12 +1108,12 @@ service cloud.firestore {
                data.createdAt is timestamp && data.createdAt <= request.time;
       }
 
-      allow get: if isValidId(entryId) && (isOwner(userId) || isAdmin());
-      allow list: if isOwner(userId) || isBootstrapAdmin();
-      allow create: if isValidId(entryId) && isValidLedgerEntry(incoming()) && (
+      allow get: if isValidId(entryId) && ((request.auth != null && request.auth.uid == userId) || isAdmin());
+      allow list: if (request.auth != null && request.auth.uid == userId) || isAdmin();
+      allow create: if isValidId(entryId) && isValidLedgerEntry(request.resource.data) && (
         isAdmin() ||
         (
-          isOwner(userId) &&
+          (request.auth != null && request.auth.uid == userId) &&
           existsAfter(/databases/$(database)/documents/users/$(userId)/wallet/summary) &&
           getAfter(/databases/$(database)/documents/users/$(userId)/wallet/summary).data.lastSettlementRef == entryId
         )
@@ -1166,33 +1166,33 @@ service cloud.firestore {
                data.updatedAt is timestamp && data.updatedAt <= request.time;
       }
 
-      allow get: if isValidId(shopId) && isSignedIn() && (
-        isAdmin() || existing().active == true || existing().ownerUid == request.auth.uid
+      allow get: if isValidId(shopId) && (request.auth != null) && (
+        isAdmin() || resource.data.active == true || resource.data.ownerUid == request.auth.uid
       );
-      allow list: if isBootstrapAdmin() || (
-        isSignedIn() && (existing().active == true || existing().ownerUid == request.auth.uid)
+      allow list: if isAdmin() || (
+        (request.auth != null) && (resource.data.active == true || resource.data.ownerUid == request.auth.uid)
       );
-      allow create: if isSignedIn() &&
+      allow create: if (request.auth != null) &&
                        isValidId(shopId) &&
-                       isValidGoldShopLocation(incoming()) && (
+                       isValidGoldShopLocation(request.resource.data) && (
                          isAdmin() ||
                          (
-                           incoming().ownerUid == request.auth.uid &&
-                           incoming().verified == false &&
-                           incoming().active == false
+                           request.resource.data.ownerUid == request.auth.uid &&
+                           request.resource.data.verified == false &&
+                           request.resource.data.active == false
                          )
                        );
-      allow update: if isSignedIn() &&
+      allow update: if (request.auth != null) &&
                        isValidId(shopId) &&
-                       isValidGoldShopLocation(incoming()) &&
-                       incoming().ownerUid == existing().ownerUid &&
-                       incoming().createdAt == existing().createdAt && (
+                       isValidGoldShopLocation(request.resource.data) &&
+                       request.resource.data.ownerUid == resource.data.ownerUid &&
+                       request.resource.data.createdAt == resource.data.createdAt && (
                          isAdmin() ||
                          (
-                           existing().ownerUid == request.auth.uid &&
-                           incoming().verified == existing().verified &&
-                           incoming().active == existing().active &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
+                           resource.data.ownerUid == request.auth.uid &&
+                           request.resource.data.verified == resource.data.verified &&
+                           request.resource.data.active == resource.data.active &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                              'name', 'city', 'area', 'address', 'phone',
                              'latitude', 'longitude', 'coordinates', 'closesAt',
                              'makingFeePerGram', 'updatedAt'
@@ -1235,20 +1235,20 @@ service cloud.firestore {
                data.updatedAt is timestamp && data.updatedAt <= request.time;
       }
 
-      allow get: if isSignedIn() && isValidDateKey(dateId) && (
-        isAdmin() || existing().published == true
+      allow get: if (request.auth != null) && isValidDateKey(dateId) && (
+        isAdmin() || resource.data.published == true
       );
-      allow list: if isBootstrapAdmin() || (
-        isSignedIn() && existing().published == true
+      allow list: if isAdmin() || (
+        (request.auth != null) && resource.data.published == true
       );
       allow create: if isAdmin() &&
                        isValidDateKey(dateId) &&
-                       isValidDailyGoldPrice(incoming());
+                       isValidDailyGoldPrice(request.resource.data);
       allow update: if isAdmin() &&
                        isValidDateKey(dateId) &&
-                       isValidDailyGoldPrice(incoming()) &&
-                       incoming().dateKey == existing().dateKey &&
-                       incoming().createdAt == existing().createdAt;
+                       isValidDailyGoldPrice(request.resource.data) &&
+                       request.resource.data.dateKey == resource.data.dateKey &&
+                       request.resource.data.createdAt == resource.data.createdAt;
       allow delete: if isAdmin() && isValidDateKey(dateId);
     }
 
@@ -1289,48 +1289,48 @@ service cloud.firestore {
       }
 
       allow get: if isValidId(ticketId) && (
-        isAdmin() || (isSignedIn() && existing().userId == request.auth.uid)
+        isAdmin() || ((request.auth != null) && resource.data.userId == request.auth.uid)
       );
-      allow list: if isBootstrapAdmin() || (
-        isSignedIn() && existing().userId == request.auth.uid
+      allow list: if isAdmin() || (
+        (request.auth != null) && resource.data.userId == request.auth.uid
       );
-      allow create: if isSignedIn() &&
+      allow create: if (request.auth != null) &&
                        isValidId(ticketId) &&
-                       isValidSupportTicket(incoming()) &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().status == 'OPEN' &&
-                       incoming().lastSenderRole == 'CUSTOMER' &&
-                       incoming().messageCount == 1 &&
-                       !('assignedAdminUid' in incoming()) &&
-                       !('resolutionNote' in incoming());
-      allow update: if isSignedIn() &&
+                       isValidSupportTicket(request.resource.data) &&
+                       request.resource.data.userId == request.auth.uid &&
+                       request.resource.data.status == 'OPEN' &&
+                       request.resource.data.lastSenderRole == 'CUSTOMER' &&
+                       request.resource.data.messageCount == 1 &&
+                       !('assignedAdminUid' in request.resource.data) &&
+                       !('resolutionNote' in request.resource.data);
+      allow update: if (request.auth != null) &&
                        isValidId(ticketId) &&
-                       isValidSupportTicket(incoming()) &&
-                       incoming().userId == existing().userId &&
-                       incoming().ticketRef == existing().ticketRef &&
-                       incoming().createdAt == existing().createdAt && (
+                       isValidSupportTicket(request.resource.data) &&
+                       request.resource.data.userId == resource.data.userId &&
+                       request.resource.data.ticketRef == resource.data.ticketRef &&
+                       request.resource.data.createdAt == resource.data.createdAt && (
                          isAdmin() ||
                          (
-                           existing().userId == request.auth.uid &&
+                           resource.data.userId == request.auth.uid &&
                            (
                              (
-                               existing().status != 'CLOSED' &&
-                               incoming().status in ['OPEN', 'IN_PROGRESS'] &&
-                               incoming().lastSenderRole == 'CUSTOMER' &&
-                               incoming().messageCount == existing().messageCount + 1 &&
-                               incoming().diff(existing()).affectedKeys().hasOnly([
+                               resource.data.status != 'CLOSED' &&
+                               request.resource.data.status in ['OPEN', 'IN_PROGRESS'] &&
+                               request.resource.data.lastSenderRole == 'CUSTOMER' &&
+                               request.resource.data.messageCount == resource.data.messageCount + 1 &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                                  'status', 'lastMessagePreview', 'lastSenderRole', 'messageCount', 'updatedAt'
                                ])
                              ) ||
                              (
-                               existing().status != 'CLOSED' &&
-                               incoming().status == 'CLOSED' &&
-                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                               resource.data.status != 'CLOSED' &&
+                               request.resource.data.status == 'CLOSED' &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
                              ) ||
                              (
-                               existing().status in ['RESOLVED', 'CLOSED'] &&
-                               incoming().status == 'OPEN' &&
-                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                               resource.data.status in ['RESOLVED', 'CLOSED'] &&
+                               request.resource.data.status == 'OPEN' &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
                              )
                            )
                          )
@@ -1357,22 +1357,22 @@ service cloud.firestore {
         }
 
         allow get: if isValidId(ticketId) && isValidId(messageId) && (
-          isAdmin() || (isSignedIn() && existing().ticketUserId == request.auth.uid)
+          isAdmin() || ((request.auth != null) && resource.data.ticketUserId == request.auth.uid)
         );
-        allow list: if isBootstrapAdmin() || (
-          isSignedIn() && existing().ticketUserId == request.auth.uid
+        allow list: if isAdmin() || (
+          (request.auth != null) && resource.data.ticketUserId == request.auth.uid
         );
-        allow create: if isSignedIn() &&
+        allow create: if (request.auth != null) &&
                          isValidId(ticketId) &&
                          isValidId(messageId) &&
-                         isValidSupportMessage(incoming()) &&
-                         incoming().senderUid == request.auth.uid &&
+                         isValidSupportMessage(request.resource.data) &&
+                         request.resource.data.senderUid == request.auth.uid &&
                          existsAfter(/databases/$(database)/documents/support_tickets/$(ticketId)) &&
-                         getAfter(/databases/$(database)/documents/support_tickets/$(ticketId)).data.userId == incoming().ticketUserId && (
-                           (isAdmin() && incoming().senderRole == 'AGENT') ||
+                         getAfter(/databases/$(database)/documents/support_tickets/$(ticketId)).data.userId == request.resource.data.ticketUserId && (
+                           (isAdmin() && request.resource.data.senderRole == 'AGENT') ||
                            (
-                             incoming().ticketUserId == request.auth.uid &&
-                             incoming().senderRole == 'CUSTOMER' &&
+                             request.resource.data.ticketUserId == request.auth.uid &&
+                             request.resource.data.senderRole == 'CUSTOMER' &&
                              getAfter(/databases/$(database)/documents/support_tickets/$(ticketId)).data.status != 'CLOSED'
                            )
                          );

@@ -436,6 +436,7 @@ fun KingGoldNavHost(
                         onCancelRequest = vm::cancelSellGoldRequest,
                         onAcceptOffer = vm::acceptSellGoldOffer,
                         onClearMessages = vm::clearActionMessages,
+                        onOpenGoldCalculator = { navController.navigateSingleTop(Routes.GOLD_CALCULATOR, isAuthorized) },
                     )
                 }
             }
@@ -492,6 +493,7 @@ fun KingGoldNavHost(
                         onOpenSupport = { navController.navigateSingleTop(Routes.SUPPORT, isAuthorized) },
                         onOpenKyc = { navController.navigateSingleTop(Routes.KYC, isAuthorized) },
                         onOpenPriceAlerts = { navController.navigateSingleTop(Routes.PRICE_INSIGHT, isAuthorized) },
+                        onOpenGoldCalculator = { navController.navigateSingleTop(Routes.GOLD_CALCULATOR, isAuthorized) },
                         onOpenInvestmentHub = { navController.navigateSingleTop(Routes.investHub(), isAuthorized) },
                         onSelectPaymentMethod = vm::selectPaymentMethod,
                         onLogout = onSignOut,
