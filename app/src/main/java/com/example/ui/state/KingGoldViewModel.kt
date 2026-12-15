@@ -29,6 +29,10 @@ import com.example.model.DepositRequest
 import com.example.model.DepositStatus
 import com.example.model.FractionalGoldOrder
 import com.example.model.GoldOrder
+import com.example.model.GoldSpotAlertLocalStore
+import com.example.model.GoldSpotUsdAlertRule
+import com.example.model.GoldSpotUsdEvaluator
+import com.example.model.InMemoryGoldSpotAlertStore
 import com.example.model.KaratPrice
 import com.example.model.KycStatus
 import com.example.model.LedgerEntry
@@ -148,6 +152,10 @@ data class KingGoldUiState(
     val triggeredAlertHistory: List<TriggeredPriceAlertLog> = emptyList(),
     val isRealTimeMonitoringActive: Boolean = false,
     val lastMonitorTickAtMs: Long? = null,
+    val goldSpotUsdAlertRule: GoldSpotUsdAlertRule = GoldSpotUsdAlertRule(),
+    val backgroundSpotMonitorEnabled: Boolean = true,
+    val lastBackgroundCheckAtMs: Long? = null,
+    val lastBackgroundCheckStatus: String? = null,
     val favoriteShopIds: Set<String> = emptySet(),
     val favoriteProductKeys: Set<String> = emptySet(),
     val favoritesOnlyFilter: Boolean = false,
@@ -308,6 +316,20 @@ data class KingGoldUiState(
 
     val activePriceAlertCount: Int
         get() = priceAlerts.count { it.enabled }
+
+    val liveSpotUsdPerOz: Double?
+        get() = (goldFeedStatus as? GoldFeedStatus.Live)?.usdPerOunce
+            ?: preciousMetalQuotes[PreciousMetal.GOLD_24K]?.pricePerOunceUsd?.takeIf { it > 0.0 }
+
+    val totalActiveAlertCount: Int
+        get() = activePriceAlertCount +
+            (if (priceAlertEnabled) 1 else 0) +
+            (if (goldSpotUsdAlertRule.enabled) 1 else 0)
+
+    val hasAnyTriggeredAlert: Boolean
+        get() = isPriceAlertTriggered ||
+            goldSpotUsdAlertRule.wasTriggered ||
+            priceAlerts.any { it.wasTriggered }
 
     fun effectivePurchaseGramPiasters(karat: Int): Long =
         if (hasRemotePricingConfig) {
@@ -485,6 +507,9 @@ class KingGoldViewModel(
     private val supportRepository: FirestoreSupportRepository? = null,
     private val priceAlertRepository: FirestorePriceAlertRepository? = null,
     private val onMultiMetalAlertTriggered: ((rule: PriceAlertRule, currentPriceEgp: Double) -> Unit)? = null,
+    private val spotAlertStore: GoldSpotAlertLocalStore = InMemoryGoldSpotAlertStore(),
+    private val onGoldSpotUsdThresholdTriggered: ((currentUsdPerOz: Double, thresholdUsdPerOz: Double, isAbove: Boolean) -> Unit)? = null,
+    private val onBackgroundSpotMonitorToggle: ((enabled: Boolean) -> Unit)? = null,
 ) : ViewModel() {
 
     private val isAdminUser = userEmail.equals(ADMIN_EMAIL, ignoreCase = true)
@@ -495,6 +520,10 @@ class KingGoldViewModel(
             userName = userDisplayName?.takeIf { it.isNotBlank() } ?: "مستخدم King Gold",
             userEmail = userEmail.orEmpty(),
             isAdmin = isAdminUser,
+            goldSpotUsdAlertRule = spotAlertStore.loadSpotUsdRule(),
+            backgroundSpotMonitorEnabled = spotAlertStore.isBackgroundMonitorEnabled(),
+            lastBackgroundCheckAtMs = spotAlertStore.loadLastBackgroundCheckAtMs(),
+            lastBackgroundCheckStatus = spotAlertStore.loadLastBackgroundCheckStatus(),
         ),
     )
     val uiState: StateFlow<KingGoldUiState> = _uiState.asStateFlow()
@@ -2077,14 +2106,34 @@ class KingGoldViewModel(
                 event.alertBody?.takeIf { it.isNotBlank() }
                     ?: "$actionWord: ${event.triggeredMetal.arabicName} وصل إلى الهدف (${formatAlertPriceEgp(event.triggeredThreshold)} ج.م)"
             }
+            event.triggeredSpotUsdThreshold != null -> {
+                val directionWord = if (event.triggeredSpotUsdAbove == true) "تجاوزت" else "هبطت إلى"
+                event.alertBody?.takeIf { it.isNotBlank() }
+                    ?: "أونصة الذهب الفوري $directionWord $${String.format(Locale.US, "%,.2f", event.triggeredSpotUsdThreshold)}"
+            }
             else -> null
         }
+
+        val updatedGoldStatus = event.usdPerOunce?.takeIf { it > 0.0 }?.let { oz ->
+            val currentLive = current.goldFeedStatus as? GoldFeedStatus.Live
+            GoldFeedStatus.Live(
+                usdPerOunce = oz,
+                usdToEgpRate = fxRate,
+                fetchedAtLabel = currentLive?.fetchedAtLabel ?: "مباشر",
+                fxRatesPerUsd = currentLive?.fxRatesPerUsd ?: mapOf("USD" to 1.0, "EGP" to fxRate),
+            )
+        } ?: current.goldFeedStatus
 
         _uiState.update { state ->
             state.copy(
                 prices = updatedPrices,
+                goldFeedStatus = updatedGoldStatus,
                 preciousMetalQuotes = updatedMetalQuotes,
-                lastMonitorTickAtMs = if (hasAnyPriceUpdate) System.currentTimeMillis() else state.lastMonitorTickAtMs,
+                lastMonitorTickAtMs = if (hasAnyPriceUpdate || event.usdPerOunce != null) {
+                    System.currentTimeMillis()
+                } else {
+                    state.lastMonitorTickAtMs
+                },
                 actionBannerMessage = bannerText ?: state.actionBannerMessage,
             )
         }
@@ -2094,6 +2143,9 @@ class KingGoldViewModel(
         }
         if (hasAnyPriceUpdate) {
             evaluateMultiMetalPriceAlerts()
+        }
+        event.usdPerOunce?.takeIf { it > 0.0 }?.let { oz ->
+            evaluateGoldSpotUsdAlert(overrideUsdPerOz = oz)
         }
     }
 
@@ -2371,6 +2423,119 @@ class KingGoldViewModel(
         }
     }
 
+    fun saveGoldSpotUsdAlert(
+        enabled: Boolean,
+        isAbove: Boolean,
+        targetUsdText: String,
+        repeatAfterRearm: Boolean = true,
+        onSuccess: () -> Unit = {},
+    ) {
+        val currentRule = _uiState.value.goldSpotUsdAlertRule
+        val parsedTarget = if (enabled) {
+            GoldSpotUsdEvaluator.validateTargetInput(targetUsdText)?.let { err ->
+                _uiState.update { it.copy(actionErrorMessage = err, actionBannerMessage = null) }
+                return
+            }
+            targetUsdText.trim().toDouble()
+        } else {
+            targetUsdText.trim().toDoubleOrNull()?.takeIf { it > 0.0 } ?: currentRule.targetUsdPerOz
+        }
+
+        val updated = GoldSpotUsdAlertRule(
+            enabled = enabled,
+            isAbove = isAbove,
+            targetUsdPerOz = parsedTarget,
+            repeatAfterRearm = repeatAfterRearm,
+            wasTriggered = if (!enabled || parsedTarget != currentRule.targetUsdPerOz || isAbove != currentRule.isAbove) {
+                false
+            } else {
+                currentRule.wasTriggered
+            },
+            lastTriggeredUsdPerOz = currentRule.lastTriggeredUsdPerOz,
+            lastTriggeredAtMs = currentRule.lastTriggeredAtMs,
+        )
+        spotAlertStore.saveSpotUsdRule(updated)
+        _uiState.update { state ->
+            state.copy(
+                goldSpotUsdAlertRule = updated,
+                actionErrorMessage = null,
+                actionBannerMessage = if (enabled) {
+                    val dirLabel = if (isAbove) "صعود ≥" else "هبوط ≤"
+                    "تم حفظ تنبيه الأونصة العالمية ($dirLabel $${String.format(Locale.US, "%,.2f", parsedTarget)}/أونصة)"
+                } else {
+                    "تم إيقاف تنبيه أونصة الذهب الفوري"
+                },
+            )
+        }
+        onBackgroundSpotMonitorToggle?.invoke(_uiState.value.backgroundSpotMonitorEnabled)
+        if (enabled) {
+            evaluateGoldSpotUsdAlert()
+        }
+        onSuccess()
+    }
+
+    fun rearmGoldSpotUsdAlert() {
+        val currentRule = _uiState.value.goldSpotUsdAlertRule
+        val rearmed = currentRule.copy(wasTriggered = false)
+        spotAlertStore.saveSpotUsdRule(rearmed)
+        _uiState.update {
+            it.copy(
+                goldSpotUsdAlertRule = rearmed,
+                actionErrorMessage = null,
+                actionBannerMessage = "تمت إعادة تسليح تنبيه أونصة الذهب الفوري ($/أونصة).",
+            )
+        }
+    }
+
+    fun setBackgroundSpotMonitorEnabled(enabled: Boolean) {
+        spotAlertStore.setBackgroundMonitorEnabled(enabled)
+        _uiState.update {
+            it.copy(
+                backgroundSpotMonitorEnabled = enabled,
+                actionErrorMessage = null,
+                actionBannerMessage = if (enabled) {
+                    "تم تفعيل المراقبة الدورية في الخلفية كل 15 دقيقة"
+                } else {
+                    "تم إيقاف المراقبة الدورية في الخلفية"
+                },
+            )
+        }
+        onBackgroundSpotMonitorToggle?.invoke(enabled)
+    }
+
+    fun evaluateGoldSpotUsdAlert(overrideUsdPerOz: Double? = null) {
+        val currentRule = _uiState.value.goldSpotUsdAlertRule
+        val currentUsd = overrideUsdPerOz ?: _uiState.value.liveSpotUsdPerOz ?: return
+        if (!currentUsd.isFinite() || currentUsd <= 0.0) return
+
+        val outcome = GoldSpotUsdEvaluator.evaluate(
+            rule = currentRule,
+            currentUsdPerOz = currentUsd,
+        )
+        if (!outcome.triggeredNow && !outcome.rearmedNow) return
+
+        spotAlertStore.saveSpotUsdRule(outcome.updatedRule)
+        val bannerMsg = if (outcome.triggeredNow) {
+            val dir = if (outcome.updatedRule.isAbove) "ارتفعت" else "هبطت"
+            "تنبيه فوري: $dir أونصة الذهب إلى $${String.format(Locale.US, "%,.2f", currentUsd)} (الحد $${String.format(Locale.US, "%,.2f", outcome.updatedRule.targetUsdPerOz)})"
+        } else {
+            null
+        }
+        _uiState.update { state ->
+            state.copy(
+                goldSpotUsdAlertRule = outcome.updatedRule,
+                actionBannerMessage = bannerMsg ?: state.actionBannerMessage,
+            )
+        }
+        if (outcome.triggeredNow) {
+            onGoldSpotUsdThresholdTriggered?.invoke(
+                currentUsd,
+                outcome.updatedRule.targetUsdPerOz,
+                outcome.updatedRule.isAbove,
+            )
+        }
+    }
+
     fun findOrder(orderId: String): GoldOrder? =
         _uiState.value.orders.firstOrNull { it.id == orderId }
 
@@ -2477,6 +2642,7 @@ class KingGoldViewModel(
                     onPricesSynced?.invoke(updatedPrices, liveStatus)
                     evaluateAndNotifyPriceAlert()
                     evaluateMultiMetalPriceAlerts()
+                    evaluateGoldSpotUsdAlert(overrideUsdPerOz = q.usdPerTroyOunce)
 
                     when (val metalsRes = GlobalGoldPriceService.fetchLivePreciousMetalsPrices(existingGoldQuote = q)) {
                         is PreciousMetalsFeedResult.Success -> {

@@ -327,6 +327,16 @@ internal fun NavGraphBuilder.registerSecondaryDestinations(
                 onRearmMultiAlert = vm::rearmPriceAlertRule,
                 onDeleteMultiAlert = vm::deletePriceAlertRule,
                 onCheckAlertsNow = vm::checkPreciousMetalAlertsNow,
+                onSaveSpotUsdAlert = { enabled, isAbove, targetUsdText, repeat ->
+                    vm.saveGoldSpotUsdAlert(
+                        enabled = enabled,
+                        isAbove = isAbove,
+                        targetUsdText = targetUsdText,
+                        repeatAfterRearm = repeat,
+                    )
+                },
+                onRearmSpotUsdAlert = vm::rearmGoldSpotUsdAlert,
+                onToggleBackgroundSpotMonitor = vm::setBackgroundSpotMonitorEnabled,
             )
         }
     }

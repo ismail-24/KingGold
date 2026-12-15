@@ -77,6 +77,7 @@ import com.example.model.PriceAlertRule
 import com.example.notifications.FcmRegistrationManager
 import com.example.notifications.GoldPriceNotificationHelper
 import com.example.ui.components.DailyGoldPriceTrendChartCard
+import com.example.ui.components.GoldSpotUsdAlertCard
 import com.example.ui.components.LivePriceTicker
 import com.example.ui.components.PreciousMetalsBoardCard
 import com.example.ui.components.TargetBuySellAlertsSection
@@ -111,6 +112,14 @@ fun PriceInsightScreen(
     onRearmMultiAlert: (rule: PriceAlertRule) -> Unit = {},
     onDeleteMultiAlert: (ruleId: String) -> Unit = {},
     onCheckAlertsNow: () -> Unit = {},
+    onSaveSpotUsdAlert: (
+        enabled: Boolean,
+        isAbove: Boolean,
+        targetUsdText: String,
+        repeatAfterRearm: Boolean,
+    ) -> Unit = { _, _, _, _ -> },
+    onRearmSpotUsdAlert: () -> Unit = {},
+    onToggleBackgroundSpotMonitor: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     var alertEnabled by remember(uiState.priceAlertEnabled) { mutableStateOf(uiState.priceAlertEnabled) }
@@ -398,6 +407,49 @@ fun PriceInsightScreen(
                                         },
                                     )
                                 }
+                            }
+                        },
+                    )
+                }
+
+                item {
+                    GoldSpotUsdAlertCard(
+                        rule = uiState.goldSpotUsdAlertRule,
+                        liveSpotUsdPerOz = uiState.liveSpotUsdPerOz,
+                        backgroundMonitorEnabled = uiState.backgroundSpotMonitorEnabled,
+                        lastBackgroundCheckAtMs = uiState.lastBackgroundCheckAtMs,
+                        lastBackgroundCheckStatus = uiState.lastBackgroundCheckStatus,
+                        hasNotificationPermission = hasNotificationPermission,
+                        onRequestNotificationPermission = { requestNotificationPermissionIfNeeded() },
+                        onSaveSpotAlert = { enabled, isAbove, targetUsdText, repeat ->
+                            onSaveSpotUsdAlert(enabled, isAbove, targetUsdText, repeat)
+                            scope.launch {
+                                val msg = if (enabled) {
+                                    "تم حفظ تنبيه أونصة الذهب الفوري ($targetUsdText $/أونصة)"
+                                } else {
+                                    "تم إيقاف تنبيه أونصة الذهب الفوري"
+                                }
+                                snackbarHostState.showSnackbar(msg)
+                            }
+                        },
+                        onRearmSpotAlert = onRearmSpotUsdAlert,
+                        onToggleBackgroundMonitor = onToggleBackgroundSpotMonitor,
+                        onTestSpotNotification = { thresholdUsd, isAbove ->
+                            val currentSpot = uiState.liveSpotUsdPerOz ?: thresholdUsd
+                            val posted = GoldPriceNotificationHelper.showGoldSpotUsdThresholdAlert(
+                                context = context,
+                                currentUsdPerOz = currentSpot,
+                                thresholdUsdPerOz = thresholdUsd,
+                                isAbove = isAbove,
+                            )
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    if (posted) {
+                                        "تم إرسال إشعار تجريبي لأونصة الذهب الفوري ($/أونصة)"
+                                    } else {
+                                        "تعذر عرض الإشعار — تأكد من إذن الإشعارات"
+                                    },
+                                )
                             }
                         },
                     )

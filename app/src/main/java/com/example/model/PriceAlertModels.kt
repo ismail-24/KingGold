@@ -234,3 +234,174 @@ object PriceAlertEvaluator {
         }
     }
 }
+
+data class GoldSpotUsdAlertRule(
+    val enabled: Boolean = false,
+    val isAbove: Boolean = true,
+    val targetUsdPerOz: Double = 2750.0,
+    val repeatAfterRearm: Boolean = true,
+    val wasTriggered: Boolean = false,
+    val lastTriggeredUsdPerOz: Double? = null,
+    val lastTriggeredAtMs: Long? = null,
+) {
+    fun ruleKey(): String {
+        val formattedTarget = String.format(java.util.Locale.US, "%.2f", targetUsdPerOz)
+        return "$enabled|$isAbove|$formattedTarget|$repeatAfterRearm"
+    }
+}
+
+data class GoldSpotUsdEvaluationOutcome(
+    val updatedRule: GoldSpotUsdAlertRule,
+    val triggeredNow: Boolean,
+    val rearmedNow: Boolean,
+    val currentUsdPerOz: Double,
+)
+
+object GoldSpotUsdEvaluator {
+    const val MIN_TARGET_USD = 500.0
+    const val MAX_TARGET_USD = 25_000.0
+    const val DEFAULT_HYSTERESIS_RATIO = 0.002
+
+    fun validateTargetInput(targetUsdText: String): String? {
+        val parsed = targetUsdText.trim().toDoubleOrNull()
+            ?: return "أدخل سعر الأونصة المستهدف بالدولار أولاً."
+        if (!parsed.isFinite() || parsed < MIN_TARGET_USD || parsed > MAX_TARGET_USD) {
+            return "يجب أن يكون السعر المستهدف للأونصة بين 500 و 25,000 دولار."
+        }
+        return null
+    }
+
+    fun isConditionMet(
+        isAbove: Boolean,
+        targetUsdPerOz: Double,
+        currentUsdPerOz: Double,
+    ): Boolean {
+        if (!currentUsdPerOz.isFinite() || currentUsdPerOz <= 0.0) return false
+        if (!targetUsdPerOz.isFinite() || targetUsdPerOz <= 0.0) return false
+        return if (isAbove) {
+            currentUsdPerOz >= targetUsdPerOz
+        } else {
+            currentUsdPerOz <= targetUsdPerOz
+        }
+    }
+
+    fun shouldTrigger(
+        rule: GoldSpotUsdAlertRule,
+        currentUsdPerOz: Double,
+    ): Boolean = rule.enabled &&
+        !rule.wasTriggered &&
+        isConditionMet(rule.isAbove, rule.targetUsdPerOz, currentUsdPerOz)
+
+    fun shouldRearm(
+        rule: GoldSpotUsdAlertRule,
+        currentUsdPerOz: Double,
+        hysteresisRatio: Double = DEFAULT_HYSTERESIS_RATIO,
+    ): Boolean {
+        if (!rule.enabled || !rule.wasTriggered || !rule.repeatAfterRearm) return false
+        if (!currentUsdPerOz.isFinite() || currentUsdPerOz <= 0.0) return false
+        if (!rule.targetUsdPerOz.isFinite() || rule.targetUsdPerOz <= 0.0) return false
+        val safeRatio = hysteresisRatio.coerceIn(0.0, 0.15)
+        return if (rule.isAbove) {
+            currentUsdPerOz < rule.targetUsdPerOz * (1.0 - safeRatio)
+        } else {
+            currentUsdPerOz > rule.targetUsdPerOz * (1.0 + safeRatio)
+        }
+    }
+
+    fun evaluate(
+        rule: GoldSpotUsdAlertRule,
+        currentUsdPerOz: Double,
+        nowMs: Long = System.currentTimeMillis(),
+    ): GoldSpotUsdEvaluationOutcome {
+        if (shouldTrigger(rule, currentUsdPerOz)) {
+            val fired = rule.copy(
+                wasTriggered = true,
+                lastTriggeredUsdPerOz = currentUsdPerOz,
+                lastTriggeredAtMs = nowMs,
+            )
+            return GoldSpotUsdEvaluationOutcome(
+                updatedRule = fired,
+                triggeredNow = true,
+                rearmedNow = false,
+                currentUsdPerOz = currentUsdPerOz,
+            )
+        }
+        if (shouldRearm(rule, currentUsdPerOz)) {
+            val rearmed = rule.copy(wasTriggered = false)
+            return GoldSpotUsdEvaluationOutcome(
+                updatedRule = rearmed,
+                triggeredNow = false,
+                rearmedNow = true,
+                currentUsdPerOz = currentUsdPerOz,
+            )
+        }
+        return GoldSpotUsdEvaluationOutcome(
+            updatedRule = rule,
+            triggeredNow = false,
+            rearmedNow = false,
+            currentUsdPerOz = currentUsdPerOz,
+        )
+    }
+
+    fun formatArabicDistanceSummary(
+        isAbove: Boolean,
+        currentUsdPerOz: Double?,
+        targetUsdPerOz: Double,
+    ): String {
+        if (currentUsdPerOz == null || !currentUsdPerOz.isFinite() || currentUsdPerOz <= 0.0) {
+            return "بانتظار السعر العالمي الفوري للأونصة"
+        }
+        if (isConditionMet(isAbove, targetUsdPerOz, currentUsdPerOz)) {
+            return if (isAbove) {
+                "تجاوزت الأونصة الهدف الصعودي الآن"
+            } else {
+                "هبطت الأونصة إلى الهدف الآن"
+            }
+        }
+        val pct = abs(((targetUsdPerOz - currentUsdPerOz) / currentUsdPerOz) * 100.0)
+        val pctStr = String.format(java.util.Locale.US, "%.2f", pct)
+        return if (isAbove) {
+            "يلزم صعود $pctStr% للوصول للحد المحدد"
+        } else {
+            "يلزم هبوط $pctStr% للوصول للحد المحدد"
+        }
+    }
+}
+
+interface GoldSpotAlertLocalStore {
+    fun loadSpotUsdRule(): GoldSpotUsdAlertRule
+    fun saveSpotUsdRule(rule: GoldSpotUsdAlertRule)
+    fun isBackgroundMonitorEnabled(): Boolean
+    fun setBackgroundMonitorEnabled(enabled: Boolean)
+    fun loadLastBackgroundCheckAtMs(): Long?
+    fun loadLastBackgroundCheckStatus(): String?
+    fun recordBackgroundCheck(timestampMs: Long, status: String, lastUsdPerOz: Double?)
+}
+
+class InMemoryGoldSpotAlertStore(
+    initialRule: GoldSpotUsdAlertRule = GoldSpotUsdAlertRule(),
+    initialBackgroundEnabled: Boolean = true,
+) : GoldSpotAlertLocalStore {
+    private var rule: GoldSpotUsdAlertRule = initialRule
+    private var backgroundEnabled: Boolean = initialBackgroundEnabled
+    private var lastCheckAtMs: Long? = null
+    private var lastStatus: String? = null
+
+    override fun loadSpotUsdRule(): GoldSpotUsdAlertRule = rule
+    override fun saveSpotUsdRule(rule: GoldSpotUsdAlertRule) {
+        this.rule = rule
+    }
+
+    override fun isBackgroundMonitorEnabled(): Boolean = backgroundEnabled
+    override fun setBackgroundMonitorEnabled(enabled: Boolean) {
+        this.backgroundEnabled = enabled
+    }
+
+    override fun loadLastBackgroundCheckAtMs(): Long? = lastCheckAtMs
+    override fun loadLastBackgroundCheckStatus(): String? = lastStatus
+    override fun recordBackgroundCheck(timestampMs: Long, status: String, lastUsdPerOz: Double?) {
+        lastCheckAtMs = timestampMs
+        lastStatus = status
+    }
+}
+

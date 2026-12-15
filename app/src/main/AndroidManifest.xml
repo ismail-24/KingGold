@@ -40,6 +40,11 @@
             </intent-filter>
         </service>
 
+        <service
+            android:name=".notifications.GoldSpotAlertJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="@string/fcm_price_alert_channel_id" />

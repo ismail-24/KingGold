@@ -114,6 +114,7 @@ object FcmRegistrationManager {
             thresholdText = effectiveTarget,
         )
         GoldPriceNotificationHelper.savePreciousMetalAlertRulesCache(context, multiMetalRules)
+        GoldSpotAlertScheduler.syncScheduleWithPrefs(context)
 
         val token = runCatching { Firebase.messaging.token.await() }
             .onFailure { Log.w(TAG, "Unable to retrieve FCM registration token", it) }

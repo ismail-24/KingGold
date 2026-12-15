@@ -36,6 +36,9 @@ data class FcmIncomingPriceEvent(
     val palladiumPrice: Double? = null,
     val triggeredMetal: PreciousMetal? = null,
     val triggeredIntent: AlertTradeIntent? = null,
+    val usdPerOunce: Double? = null,
+    val triggeredSpotUsdThreshold: Double? = null,
+    val triggeredSpotUsdAbove: Boolean? = null,
 )
 
 class KingGoldMessagingService : FirebaseMessagingService() {
@@ -114,6 +117,9 @@ class KingGoldMessagingService : FirebaseMessagingService() {
                 ?: data["priceXpd"]?.toDoubleOrNull()
             val explicitMetal = PreciousMetal.fromNameOrNull(data["metal"])
             val explicitMetalPrice = data["price"]?.toDoubleOrNull()
+            val usdPerOunce = data["usdPerOunce"]?.toDoubleOrNull()
+                ?: data["usdPerOz"]?.toDoubleOrNull()
+                ?: data["spotUsd"]?.toDoubleOrNull()
 
             val metalPriceMap = buildMap {
                 price24k?.takeIf { it > 0.0 }?.let { put(PreciousMetal.GOLD_24K, it) }
@@ -149,6 +155,16 @@ class KingGoldMessagingService : FirebaseMessagingService() {
                 postNotifications = true,
             )
             val firstMultiTrigger = multiOutcome.triggeredRules.firstOrNull()
+            val spotUsdOutcome = if (usdPerOunce != null && usdPerOunce > 0.0) {
+                GoldPriceNotificationHelper.evaluateGoldSpotUsdThresholdAndNotify(
+                    context = context,
+                    currentUsdPerOz = usdPerOunce,
+                    postNotifications = true,
+                )
+            } else {
+                null
+            }
+            val spotUsdTriggered = spotUsdOutcome?.triggeredNow == true
 
             if (type == "price_fluctuation" || (type.isBlank() && changePercent != null)) {
                 val fluctuationShown = GoldPriceNotificationHelper.showPriceFluctuationAlert(
@@ -189,19 +205,22 @@ class KingGoldMessagingService : FirebaseMessagingService() {
                         palladiumPrice = palladiumPrice,
                         triggeredMetal = firstMultiTrigger?.first?.metal,
                         triggeredIntent = firstMultiTrigger?.first?.intent,
+                        usdPerOunce = usdPerOunce,
+                        triggeredSpotUsdThreshold = spotUsdOutcome?.takeIf { it.triggeredNow }?.updatedRule?.targetUsdPerOz,
+                        triggeredSpotUsdAbove = spotUsdOutcome?.takeIf { it.triggeredNow }?.updatedRule?.isAbove,
                     ),
                 )
-                return fluctuationShown || crossing != null || multiOutcome.triggeredRules.isNotEmpty()
+                return fluctuationShown || crossing != null || multiOutcome.triggeredRules.isNotEmpty() || spotUsdTriggered
             }
 
             // Real-time background price tick broadcast: notify only when user's configured threshold is crossed
-            if (type in setOf("price_update", "gold_price_tick", "threshold_check", "precious_metals_tick")) {
+            if (type in setOf("price_update", "gold_price_tick", "threshold_check", "precious_metals_tick", "spot_usd_alert")) {
                 val targetPrice = priceForKaratFromPayload(data, rule.karat)
                 val crossing = GoldPriceNotificationHelper.evaluateAndRecordThresholdCrossing(
                     context = context,
                     currentKaratPrice = targetPrice,
                 )
-                if (crossing == null && firstMultiTrigger == null) {
+                if (crossing == null && firstMultiTrigger == null && !spotUsdTriggered) {
                     _incomingEvents.tryEmit(
                         FcmIncomingPriceEvent(
                             price24k = price24k,
@@ -211,6 +230,7 @@ class KingGoldMessagingService : FirebaseMessagingService() {
                             silverPrice = silverPrice,
                             platinumPrice = platinumPrice,
                             palladiumPrice = palladiumPrice,
+                            usdPerOunce = usdPerOunce,
                         ),
                     )
                     return false
@@ -246,9 +266,12 @@ class KingGoldMessagingService : FirebaseMessagingService() {
                         palladiumPrice = palladiumPrice,
                         triggeredMetal = firstMultiTrigger?.first?.metal,
                         triggeredIntent = firstMultiTrigger?.first?.intent,
+                        usdPerOunce = usdPerOunce,
+                        triggeredSpotUsdThreshold = spotUsdOutcome?.takeIf { it.triggeredNow }?.updatedRule?.targetUsdPerOz,
+                        triggeredSpotUsdAbove = spotUsdOutcome?.takeIf { it.triggeredNow }?.updatedRule?.isAbove,
                     ),
                 )
-                return legacyPosted || multiOutcome.triggeredRules.isNotEmpty()
+                return legacyPosted || multiOutcome.triggeredRules.isNotEmpty() || spotUsdTriggered
             }
 
             val explicitDirection = data["direction"]?.trim()?.lowercase()

@@ -11,6 +11,7 @@ import coil.decode.ImageDecoderDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
+import com.example.notifications.GoldSpotAlertScheduler
 import com.example.ui.util.KingGoldImageLoader
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -32,6 +33,7 @@ class KingGoldApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         val customLoader = newImageLoader()
         Coil.setImageLoader(customLoader)
+        GoldSpotAlertScheduler.syncScheduleWithPrefs(this)
     }
 
     override fun newImageLoader(): ImageLoader =

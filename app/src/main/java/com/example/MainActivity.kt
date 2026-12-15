@@ -31,6 +31,8 @@ import com.example.data.remote.FirestoreSupportRepository
 import com.example.data.remote.FirestoreVaultRepository
 import com.example.firebase.configureAppCheck
 import com.example.notifications.GoldPriceNotificationHelper
+import com.example.notifications.GoldSpotAlertScheduler
+import com.example.notifications.SharedPrefsGoldSpotAlertStore
 import com.example.ui.auth.GoogleAuthHelper
 import com.example.ui.auth.authStateFlow
 import com.example.ui.navigation.KingGoldNavHost
@@ -212,6 +214,18 @@ private fun rememberUserSessionViewModels(
                                 rule = rule,
                                 currentPriceEgp = currentPriceEgp,
                             )
+                        },
+                        spotAlertStore = SharedPrefsGoldSpotAlertStore(app),
+                        onGoldSpotUsdThresholdTriggered = { currentUsdPerOz, thresholdUsdPerOz, isAbove ->
+                            GoldPriceNotificationHelper.showGoldSpotUsdThresholdAlert(
+                                context = app,
+                                currentUsdPerOz = currentUsdPerOz,
+                                thresholdUsdPerOz = thresholdUsdPerOz,
+                                isAbove = isAbove,
+                            )
+                        },
+                        onBackgroundSpotMonitorToggle = {
+                            GoldSpotAlertScheduler.syncScheduleWithPrefs(app)
                         },
                     )
                 }

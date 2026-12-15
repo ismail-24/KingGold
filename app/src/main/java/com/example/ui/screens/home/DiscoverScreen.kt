@@ -117,6 +117,7 @@ import com.example.ui.components.SealBadge
 import com.example.ui.components.SearchHistorySuggestionsPanel
 import com.example.ui.components.ShopGoldMedallion
 import com.example.ui.components.VerifiedStrip
+import com.example.ui.components.formatCurrency
 import com.example.ui.state.KingGoldUiState
 import com.example.ui.theme.AppColors
 import com.example.ui.theme.AppText
@@ -460,6 +461,89 @@ fun DiscoverScreen(
                     onRefresh = onRefreshGlobalGoldPrices,
                     onBannerClick = onOpenPriceInsight,
                 )
+            }
+
+            item {
+                val spotRule = uiState.goldSpotUsdAlertRule
+                val isTriggeredNow = uiState.hasAnyTriggeredAlert
+                val activeCount = uiState.totalActiveAlertCount
+                val alertContainerBg = if (isTriggeredNow) {
+                    AppColors.Alert.copy(alpha = 0.10f)
+                } else {
+                    Color.White
+                }
+                val alertBorderColor = if (isTriggeredNow) {
+                    AppColors.Alert.copy(alpha = 0.40f)
+                } else {
+                    AppColors.Line
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(alertContainerBg)
+                        .border(1.dp, alertBorderColor, RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenPriceInsight)
+                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                        .testTag("discover_spot_alert_status_card"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isTriggeredNow) AppColors.Alert else AppColors.Brass.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.NotificationsActive,
+                            contentDescription = "تنبيهات أسعار الذهب الفورية",
+                            tint = if (isTriggeredNow) Color.White else AppColors.Brass,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        val titleText = when {
+                            spotRule.enabled && spotRule.wasTriggered ->
+                                "تحقق حد الأونصة الفوري ($${formatCurrency(spotRule.targetUsdPerOz, 0)}/oz)"
+                            isTriggeredNow ->
+                                "تحقق حد تنبيه السعر — اضغط للمراجعة"
+                            spotRule.enabled ->
+                                "تنبيهات الذهب نشطة ($activeCount) · الأونصة ${if (spotRule.isAbove) "≥" else "≤"} $${formatCurrency(spotRule.targetUsdPerOz, 0)}"
+                            activeCount > 0 ->
+                                "تنبيهات أسعار الذهب مفعّلة ($activeCount قواعد نشطة)"
+                            else ->
+                                "فعّل تنبيهات وصول السعر الفوري (أونصة وعيارات)"
+                        }
+                        val subText = if (uiState.backgroundSpotMonitorEnabled) {
+                            "مراقبة تلقائية في الخلفية كل 15 دقيقة · اضغط للإدارة"
+                        } else {
+                            "مراقبة فورية داخل التطبيق · اضغط لضبط الحدود"
+                        }
+                        Text(
+                            text = titleText,
+                            style = AppText.body.copy(
+                                color = if (isTriggeredNow) AppColors.Alert else AppColors.Ink,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = subText,
+                            style = AppText.body.copy(color = AppColors.Muted, fontSize = 11.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        contentDescription = "فتح صفحة التنبيهات والأسعار",
+                        tint = if (isTriggeredNow) AppColors.Alert else AppColors.Brass,
+                    )
+                }
             }
 
             item {
